@@ -280,7 +280,7 @@ export namespace AsterError {
     ) {
       super();
       this.name = "@ghostry/aster:InvalidConfigError";
-      this.message = `initialize() does not accept ${typeof value === "number" ? String(value) : (JSON.stringify(value) ?? String(value))} for "${option}".`;
+      this.message = `initialize() does not accept ${show(value)} for "${option}".`;
     }
   }
 
@@ -337,5 +337,20 @@ export namespace AsterError {
       return `an object of unknown kind ${JSON.stringify(String(value.kind))}`;
     }
     return value === null ? "null" : typeof value;
+  }
+
+  /**
+   * A value as a message can show it, without throwing. `JSON.stringify` throws
+   * on a bigint or a cycle and prints a whole object, and `String` prints a
+   * function's source, so strings are quoted, objects and functions are named
+   * by kind, and a bigint keeps its `n`, since `5` is a budget `5n` is not.
+   */
+  function show(value: unknown): string {
+    if (typeof value === "string") return JSON.stringify(value);
+    if (typeof value === "bigint") return `${value}n`;
+    if (typeof value === "function") return "a function";
+    if (Array.isArray(value)) return "an array";
+    if (typeof value === "object" && value !== null) return "an object";
+    return String(value);
   }
 }

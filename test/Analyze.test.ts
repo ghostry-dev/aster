@@ -499,6 +499,34 @@ describe("analysisBudget", () => {
       expect(error.value).toBe(row);
     },
   );
+
+  const cycle: { self?: unknown } = {};
+  cycle.self = cycle;
+
+  /**
+   * `JSON.stringify` throws on a bigint or a cycle, which would replace this
+   * error with a `TypeError`, and `String` prints a function's source.
+   */
+  const shown: ReadonlyArray<readonly [unknown, string]> = [
+    [5n, "5n"],
+    [cycle, "an object"],
+    [[10], "an array"],
+    [() => 10, "a function"],
+    [Symbol("budget"), "Symbol(budget)"],
+    ["10", '"10"'],
+    [Number.NaN, "NaN"],
+    [true, "true"],
+  ];
+
+  test.each(shown)("%p is reported as %s", ({ row: [value, text] }) => {
+    const error = attest.throws(AsterError.InvalidConfigError, () =>
+      // @ts-expect-error none of these is a budget
+      initialize({ analysisBudget: value }),
+    );
+    expect(error.message).toBe(
+      `initialize() does not accept ${text} for "analysisBudget".`,
+    );
+  });
 });
 
 describe("caching", () => {
