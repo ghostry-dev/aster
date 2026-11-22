@@ -307,6 +307,31 @@ export namespace AsterError {
     }
   }
 
+  /**
+   * Thrown when one of the library's own invariants fails, such as the parser's
+   * trace disagreeing with the rule it replays. It is a bug in this library,
+   * never a property of the grammar or the input: every grammar that passes the
+   * definition-time checks compiles, and every input parses or fails with a
+   * result. It is still an {@link AsterError}, so `instanceof AsterError`
+   * catches everything the library raises, and its own class keeps it apart
+   * from the errors a caller is meant to handle.
+   */
+  export class InternalError extends AsterError {
+    constructor(
+      /**
+       * The invariant that failed, in the library's own terms.
+       */
+      public readonly detail: string,
+    ) {
+      super();
+      this.name = "@ghostry/aster:InternalError";
+      this.message =
+        `@ghostry/aster has a bug: ${detail}. No grammar or input should `
+        + `cause this; please report it at `
+        + `https://github.com/ghostry-dev/aster/issues.`;
+    }
+  }
+
   function describe(value: unknown): string {
     if (typeof value === "object" && value !== null && "kind" in value) {
       return `an object of unknown kind ${JSON.stringify(String(value.kind))}`;

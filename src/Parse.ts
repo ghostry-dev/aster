@@ -1,20 +1,9 @@
+import { AsterError } from "./Error.ts";
 import { failure } from "./Failure.ts";
 import { compile } from "./NFA.ts";
 import { Source, SourceSpan } from "./Source.ts";
-import type {
-  AstOf,
-  Either,
-  Expr,
-  Grammar,
-  Node,
-  Optional,
-  Parser,
-  Repeat,
-  RuleNames,
-  Sequence,
-  Span,
-} from "./Types.ts";
-import { run, type Event } from "./VM.ts";
+import type { AstOf, Grammar, Node, Parser, RuleNames, Span } from "./Types.ts";
+import { load, run, type Event } from "./VM.ts";
 import { fold } from "./Walk.ts";
 
 /**
@@ -30,32 +19,93 @@ export function toParser<
   $Grammar extends Grammar,
   $Name extends RuleNames<$Grammar>,
 >(grammar: $Grammar, rule: $Name): Parser<AstOf<$Grammar, $Name>> {
-  const program = compile(grammar, rule);
+  const machine = load(compile(grammar, rule));
   const last = grammar.rules.findIndex(
     (definition) => definition.name === rule,
   );
+  const tables = tabulate(grammar, last);
+  const root = tables[last];
+  if (root === undefined) throw new AsterError.InternalError(`no rule ${rule}`);
 
-  const bodies = new Map<string, Expr>();
-  const sizes = new Map<Expr, number>();
+  return (input) => {
+    const result = run(machine, input);
+    const source = new Source(input);
+    if (!result.ok) return failure(source, result.offset, result.expected);
+    const node = replay(root, tables, result.events, source);
+    return { ok: true, node: node as AstOf<$Grammar, $Name> };
+  };
+}
+
+const LITERAL = 0;
+const RANGE = 1;
+const REFERENCE = 2;
+const SEQUENCE = 3;
+const EITHER = 4;
+const OPTIONAL = 5;
+const REPEAT = 6;
+
+const KINDS = {
+  literal: LITERAL,
+  range: RANGE,
+  reference: REFERENCE,
+  sequence: SEQUENCE,
+  either: EITHER,
+  optional: OPTIONAL,
+  repeat: REPEAT,
+} as const;
+
+/**
+ * One rule's body, flattened for the replay. Every array is indexed by a node's
+ * post-order index within the body, which is the index the NFA's `choice` marks
+ * carry, so a mark is matched to its node by comparing numbers. The body itself
+ * is the last node.
+ */
+interface Table {
+  readonly rule: string;
+  readonly root: number;
+  readonly kind: Uint8Array;
+  /** The node's subexpressions, in order. Empty for a leaf. */
+  readonly children: readonly (readonly number[])[];
+  /** `literal`: its value. */
+  readonly text: readonly (string | undefined)[];
+  /** `reference`: the index of the referenced rule's table. */
+  readonly target: Int32Array;
+}
+
+/**
+ * Flatten every rule up to `last`, one fold per rule in definition order. A
+ * reference always names an earlier rule, so its table index is already known.
+ */
+function tabulate(grammar: Grammar, last: number): readonly Table[] {
+  const tables: Table[] = [];
+  const indices = new Map<string, number>();
   for (let index = 0; index <= last; index += 1) {
     const definition = grammar.rules[index];
     if (definition === undefined) break;
-    bodies.set(definition.name, definition.body);
-    fold<number>(definition.body, ignore, (expr, own) => {
-      let size = 1;
-      for (const count of own) size += count;
-      sizes.set(expr, size);
-      return size;
+    const kinds: number[] = [];
+    const children: (readonly number[])[] = [];
+    const text: (string | undefined)[] = [];
+    const targets: number[] = [];
+    const root = fold<number>(definition.body, ignore, (expr, own) => {
+      kinds.push(KINDS[expr.kind]);
+      children.push(own);
+      text.push(expr.kind === "literal" ? expr.value : undefined);
+      targets.push(
+        expr.kind === "reference" ? (indices.get(expr.name) ?? -1) : -1,
+      );
+      return kinds.length - 1;
     });
+    tables.push({
+      rule: definition.name,
+      root,
+      kind: Uint8Array.from(kinds),
+      children,
+      text,
+      target: Int32Array.from(targets),
+    });
+    indices.set(definition.name, index);
   }
-
-  return (input) => {
-    const result = run(program, input);
-    const source = new Source(input);
-    if (!result.ok) return failure(source, result.offset, result.expected);
-    const node = replay(rule, result.events, source, bodies, sizes);
-    return { ok: true, node: node as AstOf<$Grammar, $Name> };
-  };
+  return tables;
 }
 
 function ignore(): void {}
@@ -83,59 +133,57 @@ class ParsedNode implements Node<string, unknown> {
 }
 
 /**
- * An expression being rebuilt from the trace. `base` is the post-order index of
- * the first node in the expression's subtree within its rule's body, so the
- * expression's own index, the one its `choice` marks carry, is `base + size -
- * 1`.
+ * A node being rebuilt from the trace: `node` in `table`, or the rule `table`
+ * itself when `node` is {@link RULE}. One shape for every kind, and a frame is
+ * pushed back rather than replaced when it opens its next child.
+ *
+ * - A rule keeps where it started in `start`.
+ * - A sequence keeps its items so far in `values`, and the position of its next
+ *   item in `index`.
+ * - An either keeps the alternative taken in `index`.
+ * - A repetition keeps its iterations so far in `values`.
  */
-type Frame =
-  | { readonly kind: "rule"; readonly rule: string; start: number }
-  | { readonly kind: "leaf"; readonly expr: Expr }
-  | {
-      readonly kind: "sequence";
-      readonly expr: Sequence;
-      readonly values: unknown[];
-      /** The `base` of the next item. */
-      next: number;
-    }
-  | {
-      readonly kind: "either";
-      readonly expr: Either;
-      readonly base: number;
-      branch: number;
-    }
-  | {
-      readonly kind: "optional";
-      readonly expr: Optional;
-      readonly base: number;
-      taken: boolean;
-    }
-  | {
-      readonly kind: "repeat";
-      readonly expr: Repeat;
-      readonly base: number;
-      readonly values: unknown[];
-    };
+interface Frame {
+  readonly table: Table;
+  readonly node: number;
+  readonly values: unknown[];
+  index: number;
+  readonly start: number;
+}
+
+const RULE = -1;
+
+/**
+ * The `values` of a frame that never collects any: a rule, an either, or an
+ * optional. Shared, so opening one allocates no array.
+ */
+const NONE: unknown[] = [];
 
 /**
  * Fold the winning trace into the root rule's node.
  *
- * The replay walks the rule bodies again, forward, with an explicit stack of
- * open frames, and lets the trace decide every choice: which alternative of an
+ * The replay walks the rule tables forward with an explicit stack of open
+ * frames, and lets the trace decide every choice: which alternative of an
  * `either`, whether an `optional` was taken, how many times a repetition ran.
  * Between choices it advances a cursor over the input by what each literal and
- * range consumed, which is where leaf text comes from. `enter`/`exit` marks
- * give each rule its span, and are checked against the cursor.
+ * range consumed, which is where leaf text comes from. A leaf never gets a
+ * frame: its value is known as soon as it is reached. `enter`/`exit` marks give
+ * each rule its span, and are checked against the cursor.
+ *
+ * The loop alternates between two moves. Opening reaches a node and either
+ * produces its value at once or pushes a frame and opens a child. Delivering
+ * hands the value just produced to the frame on top, which either finishes and
+ * delivers its own value or opens its next child.
  *
  * Every check here guards an invariant between the NFA and this replay, not a
- * property of the input, so a failure is a bug and throws a plain `Error`.
+ * property of the input, so a failure is a bug and throws
+ * {@link AsterError.InternalError}.
  */
 function replay(
-  rule: string,
+  root: Table,
+  tables: readonly Table[],
   events: readonly Event[],
   source: Source,
-  bodies: ReadonlyMap<string, Expr>,
-  sizes: ReadonlyMap<Expr, number>,
 ): unknown {
   const { input } = source;
   let cursor = 0;
@@ -143,141 +191,165 @@ function replay(
 
   const event = (): Event => {
     const next = events[at];
-    if (next === undefined) throw new Error("the trace ended early");
+    if (next === undefined)
+      throw new AsterError.InternalError("the trace ended early");
     at += 1;
     return next;
   };
-  const rulemark = (kind: "enter" | "exit", name: string): void => {
+  const rulemark = (kind: "enter" | "exit", rule: string): void => {
     const { mark, offset } = event();
-    if (mark.kind !== kind || mark.rule !== name || offset !== cursor)
-      throw new Error(`expected ${kind} ${name} at ${cursor}`);
+    if (mark.kind !== kind || mark.rule !== rule || offset !== cursor)
+      throw new AsterError.InternalError(
+        `expected ${kind} ${rule} at ${cursor}`,
+      );
   };
-  const choice = (expr: Expr, base: number): number => {
-    const node = base + size(expr) - 1;
+  const choice = (node: number): number => {
     const { mark } = event();
     if (mark.kind !== "choice" || mark.node !== node)
-      throw new Error(`expected a choice for node ${node}`);
+      throw new AsterError.InternalError(`expected a choice for node ${node}`);
     return mark.branch;
   };
-  const size = (expr: Expr): number => {
-    const known = sizes.get(expr);
-    if (known === undefined) throw new Error("an expression with no size");
-    return known;
-  };
-  const open = (expr: Expr, base: number): Frame => {
-    switch (expr.kind) {
-      case "literal":
-      case "range":
-        return { kind: "leaf", expr };
-      case "reference":
-        return { kind: "rule", rule: expr.name, start: -1 };
-      case "sequence":
-        return { kind: "sequence", expr, values: [], next: base };
-      case "either":
-        return { kind: "either", expr, base, branch: -1 };
-      case "optional":
-        return { kind: "optional", expr, base, taken: false };
-      case "repeat":
-        return { kind: "repeat", expr, base, values: [] };
-    }
+  const child = (table: Table, node: number, position: number): number => {
+    const found = table.children[node]?.[position];
+    if (found === undefined)
+      throw new AsterError.InternalError(
+        `node ${node} of ${table.rule} has no child ${position}`,
+      );
+    return found;
   };
 
-  const frames: Frame[] = [{ kind: "rule", rule, start: -1 }];
-  /**
-   * The value the frame just popped produced, waiting to be handed to the frame
-   * below it.
-   */
+  const frames: Frame[] = [];
+  let table = root;
+  let node = RULE;
+  let opening = true;
   let value: unknown;
-  let delivered = false;
 
-  for (let top = frames.pop(); top !== undefined; top = frames.pop()) {
-    const received = delivered;
-    delivered = false;
-    let child: Frame | undefined;
-    let result: unknown;
-
-    switch (top.kind) {
-      case "rule": {
-        if (!received) {
-          rulemark("enter", top.rule);
-          top.start = cursor;
-          const body = bodies.get(top.rule);
-          if (body === undefined) throw new Error(`no rule ${top.rule}`);
-          child = open(body, 0);
-        } else {
-          rulemark("exit", top.rule);
-          const span = new SourceSpan(source, top.start, cursor);
-          result = new ParsedNode(source, top.rule, span, value);
-        }
-        break;
+  for (;;) {
+    if (opening) {
+      if (node === RULE) {
+        rulemark("enter", table.rule);
+        frames.push({ table, node, values: NONE, index: 0, start: cursor });
+        node = table.root;
+        continue;
       }
-      case "leaf": {
-        const { expr } = top;
-        if (expr.kind === "literal") {
-          result = expr.value;
-          cursor += expr.value.length;
-        } else {
+      switch (table.kind[node]) {
+        case LITERAL: {
+          const text = table.text[node] ?? "";
+          value = text;
+          cursor += text.length;
+          opening = false;
+          break;
+        }
+        case RANGE: {
           const point = input.codePointAt(cursor) ?? 0;
           const width = point > 0xffff ? 2 : 1;
-          result = input.slice(cursor, cursor + width);
+          value = input.slice(cursor, cursor + width);
           cursor += width;
+          opening = false;
+          break;
         }
-        break;
-      }
-      case "sequence": {
-        if (received) top.values.push(value);
-        const item = top.expr.items[top.values.length];
-        if (item === undefined) {
-          result = top.values;
-        } else {
-          child = open(item, top.next);
-          top.next += size(item);
+        case REFERENCE: {
+          const target = tables[table.target[node] ?? -1];
+          if (target === undefined)
+            throw new AsterError.InternalError(
+              `node ${node} of ${table.rule} names no rule`,
+            );
+          table = target;
+          node = RULE;
+          break;
         }
-        break;
-      }
-      case "either": {
-        if (!received) {
-          top.branch = choice(top.expr, top.base);
-          let base = top.base;
-          for (let index = 0; index < top.branch; index += 1)
-            base += size(alternative(top.expr, index));
-          child = open(alternative(top.expr, top.branch), base);
-        } else {
-          result = { alternative: top.branch, value };
+        case SEQUENCE:
+          if ((table.children[node]?.length ?? 0) === 0) {
+            value = [];
+            opening = false;
+          } else {
+            frames.push({ table, node, values: [], index: 1, start: cursor });
+            node = child(table, node, 0);
+          }
+          break;
+        case EITHER: {
+          const branch = choice(node);
+          frames.push({
+            table,
+            node,
+            values: NONE,
+            index: branch,
+            start: cursor,
+          });
+          node = child(table, node, branch);
+          break;
         }
-        break;
+        case OPTIONAL:
+          if (choice(node) === 1) {
+            frames.push({ table, node, values: NONE, index: 0, start: cursor });
+            node = child(table, node, 0);
+          } else {
+            value = undefined;
+            opening = false;
+          }
+          break;
+        case REPEAT:
+          if (choice(node) === 1) {
+            frames.push({ table, node, values: [], index: 0, start: cursor });
+            node = child(table, node, 0);
+          } else {
+            value = [];
+            opening = false;
+          }
+          break;
+        default:
+          throw new AsterError.InternalError(
+            `node ${node} of ${table.rule} has no kind`,
+          );
       }
-      case "optional": {
-        if (received) result = value;
-        else if (choice(top.expr, top.base) === 1)
-          child = open(top.expr.body, top.base);
-        else result = undefined;
-        break;
-      }
-      case "repeat": {
-        if (received) top.values.push(value);
-        if (choice(top.expr, top.base) === 1)
-          child = open(top.expr.body, top.base);
-        else result = top.values;
-        break;
-      }
+      continue;
     }
 
-    if (child !== undefined) {
-      frames.push(top, child);
-    } else {
-      value = result;
-      delivered = true;
+    const top = frames.pop();
+    if (top === undefined) break;
+    if (top.node === RULE) {
+      rulemark("exit", top.table.rule);
+      const span = new SourceSpan(source, top.start, cursor);
+      value = new ParsedNode(source, top.table.rule, span, value);
+      continue;
+    }
+    switch (top.table.kind[top.node]) {
+      case SEQUENCE:
+        top.values.push(value);
+        if (top.index < (top.table.children[top.node]?.length ?? 0)) {
+          frames.push(top);
+          table = top.table;
+          node = child(table, top.node, top.index);
+          top.index += 1;
+          opening = true;
+        } else {
+          value = top.values;
+        }
+        break;
+      case EITHER:
+        value = { alternative: top.index, value };
+        break;
+      case OPTIONAL:
+        break;
+      case REPEAT:
+        top.values.push(value);
+        if (choice(top.node) === 1) {
+          frames.push(top);
+          table = top.table;
+          node = child(table, top.node, 0);
+          opening = true;
+        } else {
+          value = top.values;
+        }
+        break;
+      default:
+        throw new AsterError.InternalError(
+          `node ${top.node} of ${top.table.rule} has no frame`,
+        );
     }
   }
 
   if (at !== events.length || cursor !== input.length)
-    throw new Error("the trace was not fully replayed");
+    throw new AsterError.InternalError("the trace was not fully replayed");
   return value;
-}
-
-function alternative(expr: Either, index: number): Expr {
-  const found = expr.alternatives[index];
-  if (found === undefined) throw new Error(`no alternative ${index}`);
-  return found;
 }

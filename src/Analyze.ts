@@ -1,5 +1,6 @@
 import { contains, intersect, merge, type CodePointSet } from "./CodePoints.ts";
 import type { Regex } from "./Emit.ts";
+import { AsterError } from "./Error.ts";
 import type { Analysis, Attack } from "./Types.ts";
 
 /**
@@ -132,7 +133,8 @@ class Automaton {
   get accept(): number {
     if (this.#accept === undefined) {
       const at = this.states.findIndex((state) => state.op === "accept");
-      if (at === -1) throw new Error("an automaton with no accept state");
+      if (at === -1)
+        throw new AsterError.InternalError("an automaton with no accept state");
       this.#accept = at;
     }
     return this.#accept;
@@ -232,7 +234,8 @@ class Automaton {
       if (this.isChar(at)) continue;
       for (const next of this.edges(at)) {
         if (seen.has(next)) {
-          if (!done.has(next)) throw new Error("an ε-cycle in a pattern");
+          if (!done.has(next))
+            throw new AsterError.InternalError("an ε-cycle in a pattern");
           continue;
         }
         seen.add(next);
@@ -811,7 +814,7 @@ function thompson(root: Regex, anchored: boolean): [readonly State[], number] {
   const patch = (hole: number, target: number): void => {
     const state = states[hole];
     if (state === undefined || state.op === "split" || state.op === "accept")
-      throw new Error(`state ${hole} is not a hole`);
+      throw new AsterError.InternalError(`state ${hole} is not a hole`);
     state.next = target;
   };
   /**
@@ -954,7 +957,7 @@ function thompson(root: Regex, anchored: boolean): [readonly State[], number] {
     current = top.rules;
     result = glue(top);
   }
-  if (result === undefined) throw new Error("no fragment");
+  if (result === undefined) throw new AsterError.InternalError("no fragment");
 
   const accept = push({ op: "accept" });
   patch(result.hole, accept);
@@ -1441,7 +1444,8 @@ function route(
         let cursor = to;
         do {
           const link = parent.get(cursor);
-          if (link === undefined) throw new Error("a broken path");
+          if (link === undefined)
+            throw new AsterError.InternalError("a broken path");
           chars.push(link.char);
           nodes.push(cursor);
           cursor = link.node;

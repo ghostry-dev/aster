@@ -61,6 +61,7 @@
     "typecheck:ts5": "bun --bun ./node_modules/typescript-5/lib/tsc.js --noEmit",
     "typecheck:jsr": "DENO_BIN_PATH=$PWD/node_modules/.bin/deno bunx --no-install jsr publish --dry-run --allow-dirty",
     "bench:types": "bun ./scripts/stress.ts",
+    "bench:parse": "bun ./scripts/bench-parse.ts",
     "fuzz": "FUZZ_RUNS=20000 bun test ./test/Fuzz.test.ts",
     "format": "bunx --no-install oxfmt .",
     "test": "bun run typecheck && bun run typecheck:ts5 && bun run typecheck:jsr && bun test",

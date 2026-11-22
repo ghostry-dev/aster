@@ -1,5 +1,5 @@
 import { compile, type Program } from "#internal/NFA";
-import { run } from "#internal/VM";
+import { load, run, type Machine } from "#internal/VM";
 import {
   either,
   grammar,
@@ -25,11 +25,25 @@ const { toRegExp } = initialize();
 
 type Realistic = RuleNames<typeof realistic>;
 
+const machines = new WeakMap<Program, Machine>();
+
+/**
+ * The packed machine the VM runs, loaded once per program. The oracle reads the
+ * program itself, so the tests keep both.
+ */
+function machineOf(program: Program): Machine {
+  const known = machines.get(program);
+  if (known !== undefined) return known;
+  const machine = load(program);
+  machines.set(program, machine);
+  return machine;
+}
+
 /**
  * The VM's answer in the oracle's shape: the winning events, or `undefined`.
  */
 function events(program: Program, input: string) {
-  const result = run(program, input);
+  const result = run(machineOf(program), input);
   return result.ok ? result.events : undefined;
 }
 
@@ -108,7 +122,7 @@ describe("the VM picks the derivation backtracking picks", () => {
  * The VM's failure in the oracle's shape, or `undefined` if it accepted.
  */
 function failure(program: Program, input: string) {
-  const result = run(program, input);
+  const result = run(machineOf(program), input);
   return result.ok
     ? undefined
     : { offset: result.offset, expected: result.expected };
@@ -177,7 +191,7 @@ describe("membership agrees with the emitted regex", () => {
     const program = compile(composed, "list");
     const regex = toRegExp(composed, "list");
     for (const input of strings(["0", "1", "-", ","], 6))
-      expect([input, run(program, input).ok]).toEqual([
+      expect([input, run(machineOf(program), input).ok]).toEqual([
         input,
         regex.test(input),
       ]);
@@ -205,7 +219,7 @@ describe("failure offsets", () => {
   ];
 
   test.each(cases)("%p fails at %d", ({ row: [input, offset] }) => {
-    expect(run(program, input)).toMatchObject({ ok: false, offset });
+    expect(run(machineOf(program), input)).toMatchObject({ ok: false, offset });
   });
 });
 
@@ -224,7 +238,10 @@ describe("code points", () => {
   });
 
   test("a lone surrogate is one code point, outside an astral range", () => {
-    expect(run(program, "😀\uD83D")).toMatchObject({ ok: false, offset: 2 });
+    expect(run(machineOf(program), "😀\uD83D")).toMatchObject({
+      ok: false,
+      offset: 2,
+    });
   });
 });
 
@@ -244,11 +261,11 @@ describe("linear time", () => {
       .compose();
     const program = compile(composed, "rule");
     const input = "a".repeat(20_000);
-    expect(run(program, input)).toMatchObject({
+    expect(run(machineOf(program), input)).toMatchObject({
       ok: false,
       offset: input.length,
     });
-    expect(run(program, `${input}b`).ok).toBe(true);
+    expect(run(machineOf(program), `${input}b`).ok).toBe(true);
   });
 
   test("a body nested a hundred thousand levels deep accepts and rejects", () => {
@@ -262,8 +279,14 @@ describe("linear time", () => {
     );
     expect(events(program, "ab")).toHaveLength(DEPTH + 2);
     expect(events(program, "xxab")).toHaveLength(DEPTH + 2);
-    expect(run(program, "abx")).toMatchObject({ ok: false, offset: 2 });
-    expect(run(program, "xa")).toMatchObject({ ok: false, offset: 2 });
-    expect(run(program, "")).toMatchObject({ ok: false, offset: 0 });
+    expect(run(machineOf(program), "abx")).toMatchObject({
+      ok: false,
+      offset: 2,
+    });
+    expect(run(machineOf(program), "xa")).toMatchObject({
+      ok: false,
+      offset: 2,
+    });
+    expect(run(machineOf(program), "")).toMatchObject({ ok: false, offset: 0 });
   });
 });

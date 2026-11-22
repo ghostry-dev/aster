@@ -1,4 +1,5 @@
-import { contains, merge } from "./CodePoints.ts";
+import { contains, merge, type CodePointSet } from "./CodePoints.ts";
+import { AsterError } from "./Error.ts";
 import type { Mark, Program } from "./NFA.ts";
 import type { Expectation } from "./Types.ts";
 
@@ -26,28 +27,176 @@ export type Run =
       readonly expected: readonly Expectation[];
     };
 
+const JUMP = 0;
+const MARK = 1;
+const SPLIT = 2;
+const CHAR = 3;
+const MATCH = 4;
+
 /**
- * A thread's trace: a persistent list from newest event to oldest. Threads that
- * fork share their common prefix, so memory is bounded by the live threads, not
- * by the number of derivations.
+ * A {@link Program} packed for running, built once per parser by {@link load}.
+ * Each state's fields live in parallel typed arrays, indexed by state.
+ *
+ * Two rewrites keep ε-moves off the hot path without changing which derivation
+ * wins:
+ *
+ * - **Jumps are threaded.** Every target is resolved through any chain of
+ *   `jump`s, so the VM never visits one.
+ * - **Marks are taken a chain at a time.** `land` gives, for each mark, the first
+ *   state after the run of marks it starts. A thread records one trace entry
+ *   for the whole run and continues there. A run is straight-line ε-moves, so a
+ *   thread entering it part-way lands on the same state, in the same closure
+ *   order, as it would have stepping through, and the earliest thread still
+ *   keeps each state.
+ */
+export interface Machine {
+  readonly rule: string;
+  readonly start: number;
+  readonly op: Uint8Array;
+  /**
+   * `char` and `mark`: the next state, jumps resolved. `split`: the preferred
+   * target.
+   */
+  readonly next: Int32Array;
+  /** `split`: the other target. */
+  readonly second: Int32Array;
+  /** `mark`: the first state after the run of marks starting here. */
+  readonly land: Int32Array;
+  /**
+   * `char` whose set is one range: its bounds, so the test is two comparisons.
+   * `low` is -1 for every other state.
+   */
+  readonly low: Int32Array;
+  readonly high: Int32Array;
+  /** `char`: its set, searched when it has more than one range. */
+  readonly sets: readonly (CodePointSet | undefined)[];
+  /** `mark`: what it records. */
+  readonly marks: readonly (Mark | undefined)[];
+}
+
+/**
+ * Pack `program` for {@link run}. Linear in the program: each jump target and
+ * each run of marks is resolved once and memoized, so long chains, such as the
+ * joins of a deeply nested body, cost no more than short ones.
+ */
+export function load(program: Program): Machine {
+  const { instructions } = program;
+  const size = instructions.length;
+  const op = new Uint8Array(size);
+  const next = new Int32Array(size).fill(-1);
+  const second = new Int32Array(size).fill(-1);
+  const land = new Int32Array(size).fill(-1);
+  const low = new Int32Array(size).fill(-1);
+  const high = new Int32Array(size).fill(-1);
+  const sets: (CodePointSet | undefined)[] = new Array<undefined>(size);
+  const marks: (Mark | undefined)[] = new Array<undefined>(size);
+
+  for (let state = 0; state < size; state += 1) {
+    const instruction = instructions[state];
+    switch (instruction?.op) {
+      case "jump":
+        op[state] = JUMP;
+        next[state] = instruction.next;
+        break;
+      case "mark":
+        op[state] = MARK;
+        next[state] = instruction.next;
+        marks[state] = instruction.mark;
+        break;
+      case "split":
+        op[state] = SPLIT;
+        next[state] = instruction.first;
+        second[state] = instruction.second;
+        break;
+      case "char": {
+        op[state] = CHAR;
+        next[state] = instruction.next;
+        sets[state] = instruction.set;
+        const [only] = instruction.set;
+        if (instruction.set.length === 1 && only !== undefined) {
+          low[state] = only[0];
+          high[state] = only[1];
+        }
+        break;
+      }
+      case "match":
+        op[state] = MATCH;
+        break;
+      case undefined:
+        throw new AsterError.InternalError(`no state ${state}`);
+    }
+  }
+
+  /**
+   * Where each jump leads once every jump after it is followed. A chain is
+   * walked until it reaches a resolved jump or a state that is not a jump, and
+   * every jump on it is then given that answer.
+   */
+  const through = new Int32Array(size).fill(-1);
+  const chain: number[] = [];
+  const resolve = (target: number): number => {
+    let state = target;
+    while (op[state] === JUMP && through[state] === -1) {
+      chain.push(state);
+      state = next[state] ?? -1;
+      if (state < 0 || state >= size)
+        throw new AsterError.InternalError(`no state ${state}`);
+    }
+    const end = op[state] === JUMP ? (through[state] ?? -1) : state;
+    for (let jump = chain.pop(); jump !== undefined; jump = chain.pop())
+      through[jump] = end;
+    return end;
+  };
+  for (let state = 0; state < size; state += 1) {
+    const kind = op[state];
+    if (kind === MARK || kind === CHAR || kind === SPLIT)
+      next[state] = resolve(next[state] ?? -1);
+    if (kind === SPLIT) second[state] = resolve(second[state] ?? -1);
+  }
+
+  /**
+   * The same memoized walk for runs of marks, now that `next` skips jumps.
+   */
+  for (let state = 0; state < size; state += 1) {
+    if (op[state] !== MARK || land[state] !== -1) continue;
+    let current = state;
+    while (op[current] === MARK && land[current] === -1) {
+      chain.push(current);
+      current = next[current] ?? -1;
+    }
+    const end = op[current] === MARK ? (land[current] ?? -1) : current;
+    for (let mark = chain.pop(); mark !== undefined; mark = chain.pop())
+      land[mark] = end;
+  }
+
+  return {
+    rule: program.rule,
+    start: resolve(program.start),
+    op,
+    next,
+    second,
+    land,
+    low,
+    high,
+    sets,
+    marks,
+  };
+}
+
+/**
+ * A thread's trace: a persistent list from newest entry to oldest. Each entry
+ * is a run of marks, named by the state that starts it, all passed at `offset`.
+ * Threads that fork share their common prefix, so memory is bounded by the live
+ * threads, not by the number of derivations.
  */
 interface Trace {
-  readonly mark: Mark;
+  readonly state: number;
   readonly offset: number;
   readonly previous: Trace | null;
 }
 
 /**
- * A thread parked on a `char` or `match` state. ε-states are passed through
- * during the closure and never stored.
- */
-interface Thread {
-  readonly state: number;
-  readonly trace: Trace | null;
-}
-
-/**
- * Run a program over `input` as a Pike VM: every live thread advances one code
+ * Run a machine over `input` as a Pike VM: every live thread advances one code
  * point at a time, so the run is O(n × m) for an input of n code points and a
  * program of m states, however ambiguous the grammar is.
  *
@@ -58,92 +207,127 @@ interface Thread {
  * first. The first thread to reach `match` at the end of the input is therefore
  * on the path JS regex backtracking would accept, and its trace is the
  * derivation.
+ *
+ * A thread list is two parallel arrays, of states and of traces, and only
+ * `char` and `match` states are kept in one.
  */
-export function run(program: Program, input: string): Run {
-  const { instructions } = program;
+export function run(machine: Machine, input: string): Run {
+  const { op, next, second, land, low, high, sets } = machine;
+  const size = op.length;
   /**
    * The step at which each state was last added. Stamping with a step counter
    * clears the set in O(1) between steps.
    */
-  const seen = new Int32Array(instructions.length).fill(-1);
-  const states: number[] = [];
-  const traces: (Trace | null)[] = [];
+  const seen = new Int32Array(size).fill(-1);
+  /**
+   * Each split pushes one entry and is passed at most once per closure, so the
+   * stack never holds more than one entry per state.
+   */
+  const stackStates = new Int32Array(size + 1);
+  const stackTraces: (Trace | null)[] = new Array<null>(size + 1);
+  let states = new Int32Array(size);
+  let traces: (Trace | null)[] = new Array<null>(size);
+  let count = 0;
+  let nextStates = new Int32Array(size);
+  let nextTraces: (Trace | null)[] = new Array<null>(size);
+  let nextCount = 0;
 
   /**
-   * Add the threads reachable from `start` by ε-moves to `into`, in priority
-   * order. Pike's `addthread` recurses; this is the same depth-first order with
-   * an explicit stack, which is why a `split` pushes `second` before `first`:
-   * `first` pops next, and its whole closure is added before `second`'s.
+   * Add the threads reachable from `start` by ε-moves to the next list, in
+   * priority order. Pike's `addthread` recurses; this is the same depth-first
+   * order with an explicit stack, which is why a `split` pushes `second` and
+   * goes on to `first`: `first`'s whole closure is added before `second`'s.
    */
   const close = (
-    into: Thread[],
     start: number,
     trace: Trace | null,
     offset: number,
     step: number,
   ): void => {
-    states.push(start);
-    traces.push(trace);
-    for (let state = states.pop(); state !== undefined; state = states.pop()) {
-      let current = traces.pop() ?? null;
-      if (seen[state] === step) continue;
-      seen[state] = step;
-      const instruction = instructions[state];
-      switch (instruction?.op) {
-        case "jump":
-          states.push(instruction.next);
-          traces.push(current);
+    stackStates[0] = start;
+    stackTraces[0] = trace;
+    let depth = 1;
+    while (depth > 0) {
+      depth -= 1;
+      let state = stackStates[depth] ?? -1;
+      let current = stackTraces[depth] ?? null;
+      while (seen[state] !== step) {
+        seen[state] = step;
+        const kind = op[state];
+        if (kind === MARK) {
+          current = { state, offset, previous: current };
+          state = land[state] ?? -1;
+        } else if (kind === SPLIT) {
+          stackStates[depth] = second[state] ?? -1;
+          stackTraces[depth] = current;
+          depth += 1;
+          state = next[state] ?? -1;
+        } else if (kind === CHAR || kind === MATCH) {
+          nextStates[nextCount] = state;
+          nextTraces[nextCount] = current;
+          nextCount += 1;
           break;
-        case "mark":
-          current = { mark: instruction.mark, offset, previous: current };
-          states.push(instruction.next);
-          traces.push(current);
-          break;
-        case "split":
-          states.push(instruction.second, instruction.first);
-          traces.push(current, current);
-          break;
-        case "char":
-        case "match":
-          into.push({ state, trace: current });
-          break;
-        case undefined:
-          throw new Error(`no state ${state}`);
+        } else {
+          throw new AsterError.InternalError(`state ${state} is not runnable`);
+        }
       }
     }
   };
 
-  let current: Thread[] = [];
-  let next: Thread[] = [];
+  /**
+   * Make the list just built the current one, and reuse the old one for the
+   * next step.
+   */
+  const advance = (): void => {
+    const oldStates = states;
+    const oldTraces = traces;
+    states = nextStates;
+    traces = nextTraces;
+    count = nextCount;
+    nextStates = oldStates;
+    nextTraces = oldTraces;
+    nextCount = 0;
+  };
+
   let offset = 0;
   let step = 0;
-  close(current, program.start, null, offset, step);
+  close(machine.start, null, offset, step);
+  advance();
 
   while (offset < input.length) {
     const point = input.codePointAt(offset) ?? 0;
     const width = point > 0xffff ? 2 : 1;
     step += 1;
-    for (const thread of current) {
-      const instruction = instructions[thread.state];
-      if (instruction?.op === "char" && contains(instruction.set, point))
-        close(next, instruction.next, thread.trace, offset + width, step);
+    for (let index = 0; index < count; index += 1) {
+      const state = states[index] ?? -1;
+      if (op[state] !== CHAR) continue;
+      const from = low[state] ?? -1;
+      const accepts =
+        from === -1
+          ? contains(sets[state] ?? [], point)
+          : point >= from && point <= (high[state] ?? -1);
+      if (accepts)
+        close(next[state] ?? -1, traces[index] ?? null, offset + width, step);
     }
-    if (next.length === 0)
+    if (nextCount === 0)
       return {
         ok: false,
         offset,
-        expected: expected(current, program, offset),
+        expected: expected(machine, states, traces, count, offset),
       };
-    [current, next] = [next, current];
-    next.length = 0;
+    advance();
     offset += width;
   }
 
-  for (const thread of current) {
-    if (instructions[thread.state]?.op === "match")
-      return { ok: true, events: events(thread.trace) };
+  for (let index = 0; index < count; index += 1) {
+    if (op[states[index] ?? -1] === MATCH)
+      return { ok: true, events: events(machine, traces[index] ?? null) };
   }
-  return { ok: false, offset, expected: expected(current, program, offset) };
+  return {
+    ok: false,
+    offset,
+    expected: expected(machine, states, traces, count, offset),
+  };
 }
 
 /**
@@ -158,27 +342,29 @@ export function run(program: Program, input: string): Run {
  * it says nothing the caller does not know. The rules inside it do.
  */
 function expected(
-  threads: readonly Thread[],
-  program: Program,
+  machine: Machine,
+  states: Int32Array,
+  traces: readonly (Trace | null)[],
+  count: number,
   offset: number,
 ): readonly Expectation[] {
-  const { instructions } = program;
-  const started = opened(offset, program.rule);
+  const started = opened(machine, offset);
   const found: (Expectation | "characters")[] = [];
   const rules = new Set<string>();
   const characters: (readonly [number, number])[] = [];
   let end = false;
 
-  for (const { state, trace } of threads) {
-    const instruction = instructions[state];
-    if (instruction?.op === "match") {
+  for (let index = 0; index < count; index += 1) {
+    const state = states[index] ?? -1;
+    const kind = machine.op[state];
+    if (kind === MATCH) {
       if (!end) found.push({ kind: "end" });
       end = true;
-    } else if (instruction?.op === "char") {
-      const rule = started(trace)?.outermost;
+    } else if (kind === CHAR) {
+      const rule = started(traces[index] ?? null)?.outermost;
       if (rule === undefined) {
         if (characters.length === 0) found.push("characters");
-        characters.push(...instruction.set);
+        characters.push(...(machine.sets[state] ?? []));
       } else if (!rules.has(rule)) {
         rules.add(rule);
         found.push({ kind: "rule", rule });
@@ -208,21 +394,22 @@ interface Started {
 
 /**
  * A function from a thread's trace to the rules it entered at `offset` and has
- * not left, other than `root`.
+ * not left, other than the machine's own rule.
  *
- * Every event at `offset` sits at the head of a trace, since a trace is in
- * offset order, newest first. The stack after an event is the stack before it
- * with the event applied: an `enter` pushes, and an `exit` pops the rule it
- * closes. An `exit` of a rule entered before `offset` finds the stack empty,
- * because rules nest properly. Threads share their older events, so the stack
- * is memoized per trace node: each node is resolved once across all threads,
- * which keeps reporting a failure linear in the number of live threads rather
- * than quadratic in how deeply they nest.
+ * Every entry at `offset` sits at the head of a trace, since a trace is in
+ * offset order, newest first. The stack after an entry is the stack before it
+ * with each of its marks applied in order: an `enter` pushes, and an `exit`
+ * pops the rule it closes. An `exit` of a rule entered before `offset` finds
+ * the stack empty, because rules nest properly. Threads share their older
+ * entries, so the stack is memoized per trace entry: each one is resolved once
+ * across all threads, which keeps reporting a failure linear in the number of
+ * live threads rather than quadratic in how deeply they nest.
  */
 function opened(
+  machine: Machine,
   offset: number,
-  root: string,
 ): (trace: Trace | null) => Started | null {
+  const { op, next, marks, rule: root } = machine;
   const memo = new Map<Trace, Started | null>();
   return (trace) => {
     const pending: Trace[] = [];
@@ -234,30 +421,47 @@ function opened(
     let stack =
       node !== null && node.offset === offset ? (memo.get(node) ?? null) : null;
     for (let at = pending.length - 1; at >= 0; at -= 1) {
-      const event = pending[at];
-      if (event === undefined) break;
-      const { mark } = event;
-      if (mark.kind === "enter" && mark.rule !== root)
-        stack = {
-          rule: mark.rule,
-          outermost: stack?.outermost ?? mark.rule,
-          previous: stack,
-        };
-      else if (mark.kind === "exit" && stack?.rule === mark.rule)
-        stack = stack.previous;
-      memo.set(event, stack);
+      const entry = pending[at];
+      if (entry === undefined) break;
+      for (let state = entry.state; op[state] === MARK;) {
+        const mark = marks[state];
+        if (mark?.kind === "enter" && mark.rule !== root)
+          stack = {
+            rule: mark.rule,
+            outermost: stack?.outermost ?? mark.rule,
+            previous: stack,
+          };
+        else if (mark?.kind === "exit" && stack?.rule === mark.rule)
+          stack = stack.previous;
+        state = next[state] ?? -1;
+      }
+      memo.set(entry, stack);
     }
     return stack;
   };
 }
 
 /**
- * The trace in forward order. It is linked newest first, so it is read into an
- * array and reversed rather than walked recursively.
+ * The trace in forward order, each entry expanded into its run of marks. The
+ * list is linked newest first, so its entries are read into an array and walked
+ * backwards rather than recursively.
  */
-function events(trace: Trace | null): readonly Event[] {
-  const reversed: Event[] = [];
+function events(machine: Machine, trace: Trace | null): readonly Event[] {
+  const { op, next, marks } = machine;
+  const entries: Trace[] = [];
   for (let node = trace; node !== null; node = node.previous)
-    reversed.push({ mark: node.mark, offset: node.offset });
-  return reversed.reverse();
+    entries.push(node);
+  const forward: Event[] = [];
+  for (let at = entries.length - 1; at >= 0; at -= 1) {
+    const entry = entries[at];
+    if (entry === undefined) break;
+    for (let state = entry.state; op[state] === MARK;) {
+      const mark = marks[state];
+      if (mark === undefined)
+        throw new AsterError.InternalError(`state ${state} has no mark`);
+      forward.push({ mark, offset: entry.offset });
+      state = next[state] ?? -1;
+    }
+  }
+  return forward;
 }

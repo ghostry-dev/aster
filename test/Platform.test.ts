@@ -1,25 +1,6 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { DIST, walk } from "./fixtures/dist.ts";
 import { attest, expect, test } from "./index.ts";
-
-const DIST = new URL("../dist/esm/", import.meta.url).pathname;
-
-/**
- * Every `.js` file under `root`, walked with an explicit stack like every other
- * traversal in this repository.
- */
-function walk(root: string): string[] {
-  const files: string[] = [];
-  const pending = [root];
-  for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
-    for (const entry of readdirSync(dir)) {
-      const full = join(dir, entry);
-      if (statSync(full).isDirectory()) pending.push(full);
-      else if (full.endsWith(".js")) files.push(full);
-    }
-  }
-  return files;
-}
 
 /**
  * Every module specifier in the emitted output that is neither relative nor a

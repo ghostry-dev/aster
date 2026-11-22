@@ -431,7 +431,9 @@ class Builder {
 function first(own: readonly Fragment[]): Fragment {
   const [body] = own;
   if (body === undefined)
-    throw new Error("a combinator with a body has one subexpression");
+    throw new AsterError.InternalError(
+      "a combinator with a body has one subexpression",
+    );
   return body;
 }
 
@@ -450,7 +452,7 @@ function patch(
     || instruction.op === "split"
     || instruction.op === "match"
   ) {
-    throw new Error(`state ${hole} is not a hole`);
+    throw new AsterError.InternalError(`state ${hole} is not a hole`);
   }
   instruction.next = target;
 }
@@ -469,5 +471,5 @@ function holeOf(instructions: readonly Instruction[]): number {
       return index;
     }
   }
-  throw new Error("a compiled rule has one hole");
+  throw new AsterError.InternalError("a compiled rule has one hole");
 }
