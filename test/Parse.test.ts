@@ -8,6 +8,7 @@ import {
   optional,
   range,
   sequence,
+  union,
   zeroOrMore,
   type AstOf,
   type Grammar,
@@ -231,6 +232,81 @@ describe("children follow the rule's shape", () => {
         { rule: "face", at: [2, 4], children: "😺" },
       ],
     });
+  });
+});
+
+describe("union", () => {
+  test("gives the matched alternative's value, preferring as either does", () => {
+    const composed = grammar()
+      .define("rule", () =>
+        sequence([union(literal("a"), literal("ab")), literal("c")]),
+      )
+      .compose();
+    const parse = toParser(composed, "rule");
+    expect(parsed(parse("abc")).children).toEqual(["ab", "c"]);
+    expect(parsed(parse("ac")).children).toEqual(["a", "c"]);
+  });
+
+  test("abandons a longer alternative when it must: [a][bc]", () => {
+    const composed = grammar()
+      .define("rule", () =>
+        sequence([union(literal("ab"), literal("a")), literal("bc")]),
+      )
+      .compose();
+    const node = parsed(toParser(composed, "rule")("abc"));
+    expect(node.children).toEqual(["a", "bc"]);
+  });
+
+  test("keeps a reference's node and a sequence's tuple", () => {
+    const composed = grammar()
+      .define("digit", () => range("0", "9"))
+      .define("items", ({ digit }) =>
+        oneOrMore(union(digit, sequence([literal("x"), range("a", "c")]))),
+      )
+      .compose();
+    const node = parsed(toParser(composed, "items")("1xb2"));
+    expect(plain(node)).toEqual({
+      rule: "items",
+      at: [0, 4],
+      children: [
+        { rule: "digit", at: [0, 1], children: "1" },
+        ["x", "b"],
+        { rule: "digit", at: [3, 4], children: "2" },
+      ],
+    });
+  });
+
+  test("matches an astral character as one code point", () => {
+    const composed = grammar()
+      .define("chars", () =>
+        oneOrMore(union(range("a", "z"), range("😀", "😿"))),
+      )
+      .compose();
+    const node = parsed(toParser(composed, "chars")("a😺b"));
+    expect(node.children).toEqual(["a", "😺", "b"]);
+  });
+
+  test("spans are those of the same grammar written with either", () => {
+    const tagged = grammar()
+      .define("letter", () => either(range("a", "z"), range("A", "Z")))
+      .define("word", ({ letter }) => oneOrMore(letter))
+      .define("words", ({ word }) =>
+        sequence([word, zeroOrMore(sequence([literal(" "), word]))]),
+      )
+      .compose();
+    const untagged = grammar()
+      .define("letter", () => union(range("a", "z"), range("A", "Z")))
+      .define("word", ({ letter }) => oneOrMore(letter))
+      .define("words", ({ word }) =>
+        sequence([word, zeroOrMore(sequence([literal(" "), word]))]),
+      )
+      .compose();
+    const input = "Hello big World";
+    const spans = (root: AnyNode) =>
+      nodes(root).map((node) => [node.rule, node.span.start, node.span.end]);
+    expect(spans(parsed(toParser(untagged, "words")(input)))).toEqual(
+      spans(parsed(toParser(tagged, "words")(input))),
+    );
   });
 });
 

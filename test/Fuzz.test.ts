@@ -7,8 +7,11 @@ import {
   capturing,
   captured,
   derived,
+  plain,
   randomGrammar,
   sample,
+  unionTwin,
+  untagged,
 } from "./fixtures/fuzz.ts";
 import { nearMisses, strings } from "./fixtures/inputs.ts";
 import { Random } from "./fixtures/random.ts";
@@ -30,6 +33,10 @@ const { analyze, toPattern, toRegExp, toParser } = initialize({
  *   around every subexpression, independently of the emitter, and JS's match
  *   indices are compared with the spans read off the AST, including inside
  *   repetitions, where JS keeps the last iteration.
+ * - **Union.** Every grammar has a twin with some `either` nodes written as
+ *   `union`. It must emit the same pattern, fail the same way, and parse to the
+ *   original's AST with those nodes' records replaced by their values. The
+ *   derivation check runs on the tagged original, which records every choice.
  *
  * The oracle here is the JS engine itself, not the NFA, so a bug shared by the
  * NFA and the parser still shows. `FUZZ_RUNS` and `FUZZ_SEED` widen a run: `bun
@@ -111,11 +118,13 @@ test(
       const seed = SEED + run;
       const random = new Random(seed);
       const { grammar, alphabet } = draw(random);
+      const twin = unionTwin(grammar, new Random(seed + 0x9e3779b9));
 
       for (const { name: rule } of grammar.rules) {
         const v = toRegExp(grammar, rule);
         const u = new RegExp(toPattern(grammar, rule), "u");
         const parse = toParser(grammar, rule);
+        const parseTwin = toParser(twin, rule);
         const program = compile(grammar, rule);
         const oracle = capturing(grammar, rule);
         const fail = (
@@ -135,10 +144,42 @@ test(
           });
         };
 
+        if (toPattern(twin, rule) !== v.source)
+          fail(
+            "",
+            "the union twin emits another pattern",
+            v.source,
+            toPattern(twin, rule),
+          );
+
         const drawn = inputs(grammar, rule, alphabet, random);
         samples += drawn.samples.size;
         for (const input of drawn.all) {
           const result = parse(input);
+          const twinned = parseTwin(input);
+          if (twinned.ok !== result.ok)
+            fail(input, "the union twin disagrees", result.ok, twinned.ok);
+          else if (result.ok && twinned.ok) {
+            const expected = JSON.stringify(untagged(twin, rule, result.node));
+            const actual = JSON.stringify(plain(twinned.node));
+            if (actual !== expected)
+              fail(
+                input,
+                "the union twin parses differently",
+                expected,
+                actual,
+              );
+          } else if (!result.ok && !twinned.ok) {
+            const report = (failure: typeof result) =>
+              JSON.stringify([failure.span.start, failure.expected]);
+            if (report(twinned) !== report(result))
+              fail(
+                input,
+                "the union twin fails differently",
+                report(result),
+                report(twinned),
+              );
+          }
           const matches = v.test(input);
           if (u.test(input) !== matches)
             fail(input, "the u and v regexes disagree", matches, !matches);

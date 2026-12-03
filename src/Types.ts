@@ -38,12 +38,30 @@ export interface Sequence<$Items extends readonly Expr[] = readonly Expr[]> {
  * Any alternative that leads to a match. Where several do, the earliest is
  * preferred, as in JS regex. Its children record which alternative matched,
  * since two alternatives with the same child type could not otherwise be told
- * apart.
+ * apart. {@link Union} is the same alternation without that record.
  */
 export interface Either<
   $Alternatives extends readonly Expr[] = readonly Expr[],
 > {
   readonly kind: "either";
+  readonly alternatives: $Alternatives;
+}
+
+/**
+ * The same alternation as {@link Either}, matching the same strings with the
+ * same preference, whose children are the matched alternative's children
+ * directly: `A | B` rather than `{ alternative, value }`. For alternatives
+ * whose children already say which one matched, such as the code points of a
+ * character class or distinct literals.
+ *
+ * A kind of its own rather than a flag on `either`, so a consumer that only
+ * reads the AST shape can tell from `kind` alone, and the two stay separate
+ * branches of {@link Children}.
+ */
+export interface Union<
+  $Alternatives extends readonly Expr[] = readonly Expr[],
+> {
+  readonly kind: "union";
   readonly alternatives: $Alternatives;
 }
 
@@ -99,6 +117,7 @@ export type Expr =
   | Range
   | Sequence
   | Either
+  | Union
   | Optional
   | Repeat
   | RuleRef;
@@ -262,7 +281,14 @@ export type Children<
               ? readonly Children<$Body, $Rules>[]
               : $Expr extends Either<infer $Alternatives>
                 ? Alternative<$Alternatives, $Rules>
-                : never;
+                : $Expr extends Union<infer $Alternatives>
+                  ? {
+                      [I in keyof $Alternatives]: Children<
+                        $Alternatives[I],
+                        $Rules
+                      >;
+                    }[number]
+                  : never;
 
 /**
  * `{ alternative: i, value }` for each alternative `i`, as one union.

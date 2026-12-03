@@ -184,6 +184,7 @@ export function sample(
         }
         break;
       case "either":
+      case "union":
         pending.push(random.pick(expr.alternatives));
         break;
       case "optional":
@@ -274,7 +275,8 @@ export function capturing(grammar: Grammar, rule: string): RegExp {
         out.push("(");
         pending.push(")", ...[...item.items].reverse());
         break;
-      case "either": {
+      case "either":
+      case "union": {
         out.push("(");
         pending.push(")");
         for (let index = item.alternatives.length - 1; index >= 0; index -= 1) {
@@ -412,6 +414,10 @@ export function derived(
         if (child !== undefined) open(child, at, inner);
         break;
       }
+      case "union":
+        throw new Error(
+          "derived reads which alternative matched, which a union drops; run it on the tagged grammar",
+        );
       case "optional":
         if (value !== undefined) open(expr.body, index + 1, value);
         break;
@@ -430,4 +436,138 @@ export function derived(
     }
   }
   return spans;
+}
+
+/**
+ * The same grammar with a random subset of its `either` nodes written as
+ * `union`. It compiles to the same pattern and the same program, so it accepts
+ * the same strings with the same derivations, and its AST is the original's
+ * with those nodes' `{ alternative, value }` records replaced by their values.
+ */
+export function unionTwin(grammar: Grammar, random: Random): Grammar {
+  return {
+    rules: grammar.rules.map(({ name, body }) => ({
+      name,
+      body: fold<Expr>(
+        body,
+        () => {},
+        (expr, own) => {
+          switch (expr.kind) {
+            case "sequence":
+              return { kind: "sequence", items: own };
+            case "either":
+            case "union":
+              return {
+                kind: random.chance(0.5) ? "union" : "either",
+                alternatives: own,
+              };
+            case "optional":
+              return { kind: "optional", body: own[0] ?? expr.body };
+            case "repeat":
+              return { ...expr, body: own[0] ?? expr.body };
+            case "literal":
+            case "range":
+            case "reference":
+              return expr;
+          }
+        },
+      ),
+    })),
+  };
+}
+
+function isNode(value: unknown): value is Node<string, unknown> {
+  return typeof value === "object" && value !== null && "rule" in value;
+}
+
+/**
+ * A node as plain data, for comparing whole trees: each named node becomes an
+ * object of its rule, its span's offsets as `at`, and its children. Missing
+ * values follow JSON, so `undefined` is dropped from an object and `null` in an
+ * array.
+ */
+export function plain(node: Node<string, unknown>): unknown {
+  return JSON.parse(
+    JSON.stringify(node, (_, inner: unknown) =>
+      isNode(inner)
+        ? {
+            rule: inner.rule,
+            at: [inner.span.start, inner.span.end],
+            children: inner.children,
+          }
+        : inner,
+    ),
+  );
+}
+
+/**
+ * What the union twin's parser must return, as {@link plain} data, given the
+ * original grammar's AST for the same input: `tagged` walked beside the twin's
+ * bodies with an explicit stack, each union's `{ alternative, value }` record
+ * replaced in place by its value. Both grammars have the same shape, so the
+ * original's record says which of the twin's alternatives to walk on.
+ */
+export function untagged(
+  twin: Grammar,
+  rule: string,
+  tagged: Node<string, unknown>,
+): unknown {
+  const lookup = bodies(twin);
+  const root: { value: unknown } = { value: plain(tagged) };
+  type Slot = {
+    readonly holder: Record<string | number, unknown>;
+    readonly key: string | number;
+  };
+  const pending: { readonly expr: Expr; readonly slot: Slot }[] = [
+    {
+      expr: { kind: "reference", name: rule },
+      slot: { holder: root, key: "value" },
+    },
+  ];
+  for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+    const { expr, slot } = item;
+    const value = slot.holder[slot.key];
+    if (value === undefined || value === null) continue;
+    const at = (key: string | number): Slot => ({
+      holder: value as Record<string | number, unknown>,
+      key,
+    });
+    switch (expr.kind) {
+      case "literal":
+      case "range":
+        break;
+      case "reference": {
+        const body = lookup.get(expr.name);
+        if (body === undefined) throw new Error(`no rule ${expr.name}`);
+        pending.push({ expr: body, slot: at("children") });
+        break;
+      }
+      case "sequence":
+        expr.items.forEach((child, index) =>
+          pending.push({ expr: child, slot: at(index) }),
+        );
+        break;
+      case "either":
+      case "union": {
+        const record = value as { alternative: number; value: unknown };
+        const child = expr.alternatives[record.alternative];
+        if (child === undefined)
+          throw new Error(`no alternative ${record.alternative}`);
+        if (expr.kind === "union") {
+          slot.holder[slot.key] = record.value;
+          pending.push({ expr: child, slot });
+        } else pending.push({ expr: child, slot: at("value") });
+        break;
+      }
+      case "optional":
+        pending.push({ expr: expr.body, slot });
+        break;
+      case "repeat":
+        (value as readonly unknown[]).forEach((_, index) =>
+          pending.push({ expr: expr.body, slot: at(index) }),
+        );
+        break;
+    }
+  }
+  return root.value;
 }

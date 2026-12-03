@@ -14,6 +14,7 @@ import type {
   Range,
   Repeat,
   Sequence,
+  Union,
 } from "./Types.ts";
 
 /**
@@ -53,6 +54,21 @@ export function either<const $Alternatives extends readonly [Expr, ...Expr[]]>(
 ): Either<$Alternatives> {
   return Object.freeze({
     kind: "either",
+    alternatives: Object.freeze(alternatives.slice()) as $Alternatives,
+  });
+}
+
+/**
+ * Match any one alternative, exactly as {@link either} does, but contribute the
+ * matched alternative's value alone, `A | B`, with no record of its index. Use
+ * it where the value already says which alternative matched, as the characters
+ * of a class or distinct literals do.
+ */
+export function union<const $Alternatives extends readonly [Expr, ...Expr[]]>(
+  ...alternatives: $Alternatives
+): Union<$Alternatives> {
+  return Object.freeze({
+    kind: "union",
     alternatives: Object.freeze(alternatives.slice()) as $Alternatives,
   });
 }

@@ -161,6 +161,7 @@ function lower(
     case "sequence":
       return sequence(own);
     case "either":
+    case "union":
       return either(own);
     case "optional":
       return quantify(first(own), 0, 1);

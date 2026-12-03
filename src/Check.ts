@@ -13,6 +13,7 @@ const KINDS: Readonly<Record<Kind, true>> = {
   range: true,
   sequence: true,
   either: true,
+  union: true,
   optional: true,
   repeat: true,
   reference: true,
@@ -114,8 +115,9 @@ function validate(
       break;
     }
     case "either":
+    case "union":
       if (expr.alternatives.length === 0) {
-        throw new AsterError.EmptyEitherError(rule);
+        throw new AsterError.NoAlternativesError(rule, expr.kind);
       }
       break;
     case "reference":
@@ -151,6 +153,7 @@ function close(
     case "sequence":
       return own.every(Boolean);
     case "either":
+    case "union":
       return own.some(Boolean);
     case "optional":
       if (own[0] === true)

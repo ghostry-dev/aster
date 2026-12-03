@@ -7,6 +7,7 @@ import {
   range,
   repeat,
   sequence,
+  union,
   zeroOrMore,
 } from "@ghostry/aster";
 import { subexpressions, type Expr } from "@ghostry/aster/unstable-ir";
@@ -15,9 +16,11 @@ import { expect, test } from "./index.ts";
 const every = grammar()
   .define("digit", () => range("0", "9"))
   .define("sign", () => either(literal("+"), literal("-")))
-  .define("number", ({ sign, digit }) =>
+  .define("base", () => union(literal("0x"), literal("0b")))
+  .define("number", ({ sign, base, digit }) =>
     sequence([
       optional(sign),
+      optional(base),
       oneOrMore(digit),
       zeroOrMore(sequence([literal(","), repeat(digit, { min: 3, max: 3 })])),
       repeat(literal("!"), { min: 2 }),
@@ -51,6 +54,7 @@ test("subexpressions lists direct children in order, never a reference target", 
   expect(subexpressions(ref)).toEqual([]);
   expect(subexpressions(sequence([a, b, ref]))).toEqual([a, b, ref]);
   expect(subexpressions(either(b, a))).toEqual([b, a]);
+  expect(subexpressions(union(b, a))).toEqual([b, a]);
   expect(subexpressions(optional(a))).toEqual([a]);
   expect(subexpressions(repeat(b, { min: 1, max: 2 }))).toEqual([b]);
 });
@@ -65,5 +69,5 @@ test("rules are in definition order, so references only point backward", () => {
     }
     seen.add(rule.name);
   }
-  expect([...seen]).toEqual(["digit", "sign", "number"]);
+  expect([...seen]).toEqual(["digit", "sign", "base", "number"]);
 });

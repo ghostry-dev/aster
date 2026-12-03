@@ -160,22 +160,27 @@ export namespace AsterError {
   }
 
   /**
-   * Thrown by `.define()` when an `either` has no alternatives. The type of
-   * `either()` requires one; this covers untyped callers and hand-built
-   * bodies.
+   * Thrown by `.define()` when an `either` or a `union` has no alternatives.
+   * The types of `either()` and `union()` require one; this covers untyped
+   * callers and hand-built bodies.
    */
-  export class EmptyEitherError extends AsterError {
+  export class NoAlternativesError extends AsterError {
     constructor(
       /**
-       * The rule whose body holds the empty `either`.
+       * The rule whose body holds the empty alternation.
        */
       public readonly rule: string,
+      /**
+       * Which combinator has no alternatives.
+       */
+      public readonly combinator: "either" | "union",
     ) {
       super();
-      this.name = "@ghostry/aster:EmptyEitherError";
+      this.name = "@ghostry/aster:NoAlternativesError";
       this.message =
-        `Rule "${rule}" has an either() with no alternatives, which can `
-        + `never match. Give it at least one alternative.`;
+        `Rule "${rule}" has a${combinator === "either" ? "n" : ""} `
+        + `${combinator}() with no alternatives, which can never match. Give `
+        + `it at least one alternative.`;
     }
   }
 

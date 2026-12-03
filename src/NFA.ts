@@ -10,10 +10,12 @@ import { fold } from "./Walk.ts";
  *
  * - `enter`/`exit` bracket every occurrence of a named rule, giving its span.
  * - `choice` records each decision taken at a split: which alternative of an
- *   `either`, whether an `optional` was taken (`1`) or skipped (`0`), and for a
- *   repetition, `1` before every iteration and `0` when it stops. `node`
- *   identifies the combinator by its post-order index within its rule's body,
- *   so a fold walking the body can match each choice to the node it decides.
+ *   `either` or a `union` (whose AST drops the index, but whose replay still
+ *   has to know which alternative to walk), whether an `optional` was taken
+ *   (`1`) or skipped (`0`), and for a repetition, `1` before every iteration
+ *   and `0` when it stops. `node` identifies the combinator by its post-order
+ *   index within its rule's body, so a fold walking the body can match each
+ *   choice to the node it decides.
  *
  * Literals and ranges need no marks: given the choices, each consumes a known
  * number of code points.
@@ -162,6 +164,7 @@ class Builder {
       case "sequence":
         return this.sequence(own);
       case "either":
+      case "union":
         return this.either(own, node);
       case "optional":
         return this.optional(first(own), node);

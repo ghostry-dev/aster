@@ -26,6 +26,7 @@ export type KindAssertions = [
       | "range"
       | "sequence"
       | "either"
+      | "union"
       | "optional"
       | "repeat"
       | "reference"
@@ -47,6 +48,8 @@ export function describe(expr: Expr): string {
       return `sequence of ${expr.items.length}`;
     case "either":
       return `either of ${expr.alternatives.length}`;
+    case "union":
+      return `union of ${expr.alternatives.length}`;
     case "optional":
       return "optional";
     case "repeat":

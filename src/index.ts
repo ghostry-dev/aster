@@ -22,7 +22,7 @@ export { grammar } from "./Grammar.ts";
  * `literal` and `range` contribute the matched text; `sequence` a tuple;
  * `optional` a value or `undefined`; `zeroOrMore`/`oneOrMore`/`repeat` an array
  * holding every iteration; `either` the index of the alternative that matched
- * beside its value.
+ * beside its value; `union` the same alternation's value alone.
  */
 export {
   either,
@@ -32,6 +32,7 @@ export {
   range,
   repeat,
   sequence,
+  union,
   zeroOrMore,
 } from "./Combinators.ts";
 
@@ -60,7 +61,7 @@ export { initialize } from "./Initialize.ts";
  * `AsterError` is the base, and `instanceof AsterError` catches everything the
  * library throws. Each subclass's `name` is `"@ghostry/aster:<Class>"`.
  * `.define()` throws `DuplicateRuleError`, `UnknownReferenceError`,
- * `InvalidRangeError`, `InvalidRepetitionError`, `EmptyEitherError`,
+ * `InvalidRangeError`, `InvalidRepetitionError`, `NoAlternativesError`,
  * `NullableQuantifierError`, and `InvalidExpressionError`, each naming the
  * rule. `initialize` throws `InvalidConfigError` for an option it does not
  * accept. `toPattern`/`toRegExp` throw `VulnerablePatternError` for a pattern
@@ -116,6 +117,7 @@ export type {
   RuleRef,
   Sequence,
   Span,
+  Union,
   Vocabulary,
   Vulnerability,
 } from "./Types.ts";

@@ -7,6 +7,7 @@ import {
   optional,
   range,
   sequence,
+  union,
   zeroOrMore,
   type Vocabulary,
 } from "@ghostry/aster";
@@ -41,6 +42,7 @@ test("every combinator produces frozen, JSON-serializable data", () => {
     .define("b", ({ a }) =>
       sequence([
         either(a, literal("b")),
+        union(a, literal("c")),
         optional(a),
         zeroOrMore(a),
         oneOrMore(range("x", "z")),

@@ -7,6 +7,7 @@ import {
   optional,
   range,
   sequence,
+  union,
   zeroOrMore,
   type AstOf,
   type Grammar as AnyGrammar,
@@ -138,6 +139,64 @@ export type Assertions = [
   Expect<Equal<AstOf<AnyGrammar, string>, Node<string, unknown>>>,
 ];
 
+const unions = grammar()
+  .define("digit", () => range("0", "9"))
+  .define("pair", () => sequence([literal("a"), literal("b")]))
+  .define("sign", () => union(literal("+"), literal("-")))
+  .define("hex", () => union(range("0", "9"), range("a", "f")))
+  .define("mixed", ({ digit, pair }) =>
+    union(digit, pair, sequence([literal("x"), literal("y")])),
+  )
+  .define("nested", () =>
+    union(
+      either(literal("a"), literal("b")),
+      union(literal("c"), literal("d")),
+    ),
+  )
+  .define("tagged", () =>
+    either(union(literal("a"), literal("b")), literal("c")),
+  )
+  .define("hexes", () => oneOrMore(union(range("0", "9"), range("a", "f"))))
+  .compose();
+
+type Unions = typeof unions;
+
+export type UnionAssertions = [
+  /** a union of literals → their values, with no index. */
+  Expect<Equal<AstOf<Unions, "sign">["children"], "+" | "-">>,
+  /** a union of ranges → the matched text. */
+  Expect<Equal<AstOf<Unions, "hex">["children"], string>>,
+  /** references and sequences keep their own shapes, untagged. */
+  Expect<
+    Equal<
+      AstOf<Unions, "mixed">["children"],
+      | Node<"digit", string>
+      | Node<"pair", readonly ["a", "b"]>
+      | readonly ["x", "y"]
+    >
+  >,
+  /** an either inside a union stays tagged, and a union inside a union is flat. */
+  Expect<
+    Equal<
+      AstOf<Unions, "nested">["children"],
+      | { readonly alternative: 0; readonly value: "a" }
+      | { readonly alternative: 1; readonly value: "b" }
+      | "c"
+      | "d"
+    >
+  >,
+  /** a union inside an either is that alternative's value. */
+  Expect<
+    Equal<
+      AstOf<Unions, "tagged">["children"],
+      | { readonly alternative: 0; readonly value: "a" | "b" }
+      | { readonly alternative: 1; readonly value: "c" }
+    >
+  >,
+  /** each iteration of a repeated union is its value. */
+  Expect<Equal<AstOf<Unions, "hexes">["children"], readonly string[]>>,
+];
+
 /**
  * Each case here must fail to compile. They sit in a function that never runs,
  * because `bun test` executes this file too and the duplicate would throw.
@@ -159,6 +218,9 @@ export function rejected(wide: string): void {
 
   // @ts-expect-error a rule name must be a string literal
   grammar().define(wide, () => literal("w"));
+
+  // @ts-expect-error a union needs at least one alternative
+  void union();
 }
 
 /**

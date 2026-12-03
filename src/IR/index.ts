@@ -38,6 +38,7 @@ export type {
   RuleDefinition,
   RuleRef,
   Sequence,
+  Union,
 } from "../Types.ts";
 
 /**
@@ -47,9 +48,9 @@ export type Kind = Expr["kind"];
 
 /**
  * The direct subexpressions of `expr`, in order: a sequence's items, an
- * either's alternatives, an optional's or a repetition's body, and nothing for
- * a literal, range, or reference. A reference's target is a different rule, not
- * a subexpression.
+ * either's or a union's alternatives, an optional's or a repetition's body, and
+ * nothing for a literal, range, or reference. A reference's target is a
+ * different rule, not a subexpression.
  *
  * This is what lets a walker stay a loop over an explicit stack, whatever the
  * nesting depth: push the subexpressions, never recurse into them.
@@ -59,6 +60,7 @@ export function subexpressions(expr: Expr): readonly Expr[] {
     case "sequence":
       return expr.items;
     case "either":
+    case "union":
       return expr.alternatives;
     case "optional":
     case "repeat":

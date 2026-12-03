@@ -43,6 +43,7 @@ const SEQUENCE = 3;
 const EITHER = 4;
 const OPTIONAL = 5;
 const REPEAT = 6;
+const UNION = 7;
 
 const KINDS = {
   literal: LITERAL,
@@ -50,6 +51,7 @@ const KINDS = {
   reference: REFERENCE,
   sequence: SEQUENCE,
   either: EITHER,
+  union: UNION,
   optional: OPTIONAL,
   repeat: REPEAT,
 } as const;
@@ -140,7 +142,7 @@ class ParsedNode implements Node<string, unknown> {
  * - A rule keeps where it started in `start`.
  * - A sequence keeps its items so far in `values`, and the position of its next
  *   item in `index`.
- * - An either keeps the alternative taken in `index`.
+ * - An either or a union keeps the alternative taken in `index`.
  * - A repetition keeps its iterations so far in `values`.
  */
 interface Frame {
@@ -154,8 +156,8 @@ interface Frame {
 const RULE = -1;
 
 /**
- * The `values` of a frame that never collects any: a rule, an either, or an
- * optional. Shared, so opening one allocates no array.
+ * The `values` of a frame that never collects any: a rule, an either, a union,
+ * or an optional. Shared, so opening one allocates no array.
  */
 const NONE: unknown[] = [];
 
@@ -164,11 +166,12 @@ const NONE: unknown[] = [];
  *
  * The replay walks the rule tables forward with an explicit stack of open
  * frames, and lets the trace decide every choice: which alternative of an
- * `either`, whether an `optional` was taken, how many times a repetition ran.
- * Between choices it advances a cursor over the input by what each literal and
- * range consumed, which is where leaf text comes from. A leaf never gets a
- * frame: its value is known as soon as it is reached. `enter`/`exit` marks give
- * each rule its span, and are checked against the cursor.
+ * `either` or a `union`, whether an `optional` was taken, how many times a
+ * repetition ran. Between choices it advances a cursor over the input by what
+ * each literal and range consumed, which is where leaf text comes from. A leaf
+ * never gets a frame: its value is known as soon as it is reached.
+ * `enter`/`exit` marks give each rule its span, and are checked against the
+ * cursor.
  *
  * The loop alternates between two moves. Opening reaches a node and either
  * produces its value at once or pushes a frame and opens a child. Delivering
@@ -267,7 +270,8 @@ function replay(
             node = child(table, node, 0);
           }
           break;
-        case EITHER: {
+        case EITHER:
+        case UNION: {
           const branch = choice(node);
           frames.push({
             table,
@@ -329,6 +333,7 @@ function replay(
       case EITHER:
         value = { alternative: top.index, value };
         break;
+      case UNION:
       case OPTIONAL:
         break;
       case REPEAT:

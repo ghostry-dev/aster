@@ -8,6 +8,7 @@ import {
   range,
   repeat,
   sequence,
+  union,
   zeroOrMore,
 } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
@@ -35,6 +36,10 @@ describe("repetition of an expression that can match nothing", () => {
     [
       "one nullable alternative",
       () => zeroOrMore(either(literal("a"), optional(literal("b")))),
+    ],
+    [
+      "one nullable union alternative",
+      () => zeroOrMore(union(literal("a"), literal(""))),
     ],
   ];
 
@@ -92,6 +97,10 @@ describe("optional of an expression that can match nothing", () => {
     [
       "one nullable alternative",
       () => optional(either(literal("a"), literal(""))),
+    ],
+    [
+      "one nullable union alternative",
+      () => optional(union(literal(""), literal("a"))),
     ],
   ];
 
@@ -192,12 +201,33 @@ describe("repetition bounds", () => {
 
 describe("bodies assembled by hand", () => {
   test("an either with no alternatives is rejected", () => {
-    const error = attest.throws(AsterError.EmptyEitherError, () =>
+    const error = attest.throws(AsterError.NoAlternativesError, () =>
       // @ts-expect-error `either()` requires an alternative
       grammar().define("bad", () => either()),
     );
-    expect(error.name).toBe("@ghostry/aster:EmptyEitherError");
+    expect(error.name).toBe("@ghostry/aster:NoAlternativesError");
     expect(error.rule).toBe("bad");
+    expect(error.combinator).toBe("either");
+    expect(error.message).toContain("an either()");
+  });
+
+  test("a union with no alternatives is rejected", () => {
+    const error = attest.throws(AsterError.NoAlternativesError, () =>
+      // @ts-expect-error `union()` requires an alternative
+      grammar().define("bad", () => union()),
+    );
+    expect(error.name).toBe("@ghostry/aster:NoAlternativesError");
+    expect(error.rule).toBe("bad");
+    expect(error.combinator).toBe("union");
+    expect(error.message).toContain("a union()");
+  });
+
+  test("an empty union nested deep in a body is rejected", () => {
+    const empty = { kind: "union", alternatives: [] } as const;
+    const error = attest.throws(AsterError.NoAlternativesError, () =>
+      grammar().define("bad", () => sequence([literal("a"), empty])),
+    );
+    expect(error.combinator).toBe("union");
   });
 
   test("a forward reference is rejected", () => {

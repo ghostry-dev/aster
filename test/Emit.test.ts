@@ -9,6 +9,7 @@ import {
   range,
   repeat,
   sequence,
+  union,
   zeroOrMore,
   type Grammar,
   type RuleNames,
@@ -39,6 +40,13 @@ const shapes = grammar()
   .define("adjacent", () => either(literal("a"), literal("b"), range("c", "e")))
   .define("blank", () => sequence([literal(""), sequence([])]))
   .define("orBlank", () => either(literal("ab"), literal("")))
+  .define("hexUnion", ({ digit }) =>
+    union(digit, range("a", "f"), range("A", "F")),
+  )
+  .define("wordUnion", () => union(literal("cat"), literal("dog")))
+  .define("mixedUnion", ({ hexUnion }) =>
+    oneOrMore(either(union(hexUnion, literal("_")), literal("-"))),
+  )
   .compose();
 
 type Shape = RuleNames<typeof shapes>;
@@ -63,6 +71,9 @@ describe("pattern shape", () => {
     ["adjacent", "^[a-e]$"],
     ["blank", "^$"],
     ["orBlank", "^(?:ab|)$"],
+    ["hexUnion", "^[0-9A-Fa-f]$"],
+    ["wordUnion", "^(?:cat|dog)$"],
+    ["mixedUnion", "^[\\-0-9A-F_a-f]+$"],
   ];
 
   test.each(cases)("%s → %s", ({ row: [rule, expected] }) => {
