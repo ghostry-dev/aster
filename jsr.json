@@ -1,6 +1,10 @@
 {
   "name": "@ghostry/aster",
   "version": "0.0.2",
-  "exports": { ".": "./src/index.ts", "./unstable-ir": "./src/IR/index.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./ascii": "./src/Ascii/index.ts",
+    "./unstable-ir": "./src/IR/index.ts"
+  },
   "publish": { "include": ["src", "README.md", "LICENSE", "jsr.json"] }
 }

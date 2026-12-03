@@ -23,6 +23,9 @@ export { grammar } from "./Grammar.ts";
  * `optional` a value or `undefined`; `zeroOrMore`/`oneOrMore`/`repeat` an array
  * holding every iteration; `either` the index of the alternative that matched
  * beside its value; `union` the same alternation's value alone.
+ *
+ * Predefined ASCII classes, such as `digit` and `hexDigit`, are on the
+ * `@ghostry/aster/ascii` subpath.
  */
 export {
   either,

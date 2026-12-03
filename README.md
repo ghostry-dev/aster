@@ -41,6 +41,7 @@ import {
   optional,
   range,
   sequence,
+  union,
   zeroOrMore,
   type AstOf,
 } from "@ghostry/aster";
@@ -82,12 +83,16 @@ The parser accepts exactly the strings the regex accepts, and where an input cou
 A regex packs a whole format into one line of punctuation. Aster lets you write it as named rules, and does the escaping, grouping, and quantifiers for you:
 
 ```ts
+import * as ascii from "@ghostry/aster/ascii";
+
 const version = grammar()
-  .define("digit", () => range("0", "9"))
-  .define("number", ({ digit }) =>
-    either(literal("0"), sequence([range("1", "9"), zeroOrMore(digit)])),
+  .define("number", () =>
+    either(
+      literal("0"),
+      sequence([ascii.nonZeroDigit, zeroOrMore(ascii.digit)]),
+    ),
   )
-  .define("tag", () => oneOrMore(either(range("a", "z"), range("0", "9"))))
+  .define("tag", () => oneOrMore(union(ascii.lower, ascii.digit)))
   .define("version", ({ number, tag }) =>
     sequence([
       number,
@@ -104,7 +109,7 @@ toPattern(version, "version");
 // "^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9a-z]+)?$"
 ```
 
-`number` is written once and used three times, where the regex repeats it in full. TypeScript checks every rule name, so a typo is a type error rather than a regex that quietly matches something else. See [Defining grammars](https://docs.ghostry.dev/aster/guides/grammars).
+`number` is written once and used three times, where the regex repeats it in full. TypeScript checks every rule name, so a typo is a type error rather than a regex that quietly matches something else. Common classes such as `digit` and `hexDigit` come ready-made from `@ghostry/aster/ascii`, and `union` gives back the character a tag matched rather than which alternative it was. See [Defining grammars](https://docs.ghostry.dev/aster/guides/grammars).
 
 ## Safe by default
 

@@ -32,6 +32,11 @@
       "import": "./dist/esm/index.js",
       "default": "./dist/esm/index.js"
     },
+    "./ascii": {
+      "types": "./dist/types/Ascii/index.d.ts",
+      "import": "./dist/esm/Ascii/index.js",
+      "default": "./dist/esm/Ascii/index.js"
+    },
     "./unstable-ir": {
       "types": "./dist/types/IR/index.d.ts",
       "import": "./dist/esm/IR/index.js",
