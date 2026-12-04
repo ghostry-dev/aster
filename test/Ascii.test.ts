@@ -151,7 +151,7 @@ describe("in a grammar", () => {
   test("a class used inline is expected as characters", () => {
     const composed = grammar()
       .define("color", () =>
-        sequence([literal("#"), repeat(ascii.hexDigit, { min: 6, max: 6 })]),
+        sequence([literal("#"), repeat(ascii.hexDigit, 6)]),
       )
       .compose();
     const parse = toParser(composed, "color");
@@ -169,9 +169,7 @@ describe("in a grammar", () => {
   test("a class defined as a rule is expected by name", () => {
     const composed = grammar()
       .define("hex", () => ascii.hexDigit)
-      .define("color", ({ hex }) =>
-        sequence([literal("#"), repeat(hex, { min: 6, max: 6 })]),
-      )
+      .define("color", ({ hex }) => sequence([literal("#"), repeat(hex, 6)]))
       .compose();
     const failed = toParser(composed, "color")("#00fg00");
     expect(failed.ok || failed.message).toBe('Expected hex at 1:5, found "g".');
@@ -179,14 +177,14 @@ describe("in a grammar", () => {
 
   test("one class serves several rules and grammars", () => {
     const date = grammar()
-      .define("year", () => repeat(ascii.digit, { min: 4, max: 4 }))
-      .define("month", () => repeat(ascii.digit, { min: 2, max: 2 }))
+      .define("year", () => repeat(ascii.digit, 4))
+      .define("month", () => repeat(ascii.digit, 2))
       .define("date", ({ year, month }) =>
         sequence([year, literal("-"), month]),
       )
       .compose();
     const time = grammar()
-      .define("pair", () => repeat(ascii.digit, { min: 2, max: 2 }))
+      .define("pair", () => repeat(ascii.digit, 2))
       .define("time", ({ pair }) => sequence([pair, literal(":"), pair]))
       .compose();
 

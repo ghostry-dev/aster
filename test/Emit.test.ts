@@ -30,8 +30,8 @@ const shapes = grammar()
   .define("maybeRun", () => optional(oneOrMore(literal("a"))))
   .define("pairs", () => repeat(literal("ab"), { min: 2, max: 4 }))
   .define("atLeast", ({ hex }) => repeat(hex, { min: 3 }))
-  .define("exactly", ({ digit }) => repeat(digit, { min: 4, max: 4 }))
-  .define("once", ({ word }) => repeat(word, { min: 1, max: 1 }))
+  .define("exactly", ({ digit }) => repeat(digit, 4))
+  .define("once", ({ word }) => repeat(word, 1))
   .define("upToOne", () => repeat(literal("x"), { min: 0, max: 1 }))
   .define("tail", () =>
     zeroOrMore(sequence([literal("x"), optional(literal("y"))])),

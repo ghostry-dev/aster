@@ -6,6 +6,7 @@ import {
   oneOrMore,
   optional,
   range,
+  repeat,
   sequence,
   union,
   zeroOrMore,
@@ -49,6 +50,12 @@ const runtime: string = "w";
 
 const dynamic = grammar()
   .define("word", () => literal(runtime))
+  .compose();
+
+const counted = grammar()
+  .define("digit", () => range("0", "9"))
+  .define("exact", ({ digit }) => repeat(digit, 4))
+  .define("bounded", ({ digit }) => repeat(digit, { min: 4, max: 4 }))
   .compose();
 
 type Grammar = typeof date;
@@ -112,6 +119,16 @@ export type Assertions = [
   /** repetition → every iteration. */
   Expect<Equal<AstOf<Grammar, "digits">["children"], readonly DigitNode[]>>,
   Expect<Equal<AstOf<Grammar, "padding">["children"], readonly " "[]>>,
+  /** an exact count → the same iterations as equal bounds. */
+  Expect<
+    Equal<
+      AstOf<typeof counted, "exact">["children"],
+      AstOf<typeof counted, "bounded">["children"]
+    >
+  >,
+  Expect<
+    Equal<AstOf<typeof counted, "exact">["children"], readonly DigitNode[]>
+  >,
   /** references compose through several levels. */
   Expect<
     Equal<
@@ -221,6 +238,9 @@ export function rejected(wide: string): void {
 
   // @ts-expect-error a union needs at least one alternative
   void union();
+
+  // @ts-expect-error a count is a number, not a string
+  void repeat(literal("a"), "4");
 }
 
 /**

@@ -3,12 +3,12 @@
  * otherwise define first, as ready-made expressions.
  *
  * Each export is a frozen expression, not a rule, so it goes anywhere a rule
- * body does: `repeat(hexDigit, { min: 2, max: 2 })`. Every one contributes the
- * matched text, a `string` or a union of its characters, because the classes of
- * several ranges are a `union`, not an `either`. Used inline, a class is
- * anonymous, so a parse that fails on it expects characters. Define it as a
- * rule to have failures name it instead: `.define("hex", () => hexDigit)`
- * reports `Expected hex at 1:3`.
+ * body does: `repeat(hexDigit, 2)`. Every one contributes the matched text, a
+ * `string` or a union of its characters, because the classes of several ranges
+ * are a `union`, not an `either`. Used inline, a class is anonymous, so a parse
+ * that fails on it expects characters. Define it as a rule to have failures
+ * name it instead: `.define("hex", () => hexDigit)` reports `Expected hex at
+ * 1:3`.
  *
  * Every class is ASCII only. `letter` is `A-Z` and `a-z`, not every Unicode
  * letter, and `whitespace` is the six ASCII whitespace characters, not JS

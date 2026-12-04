@@ -101,17 +101,21 @@ export function oneOrMore<const $Body extends Expr>(
 }
 
 /**
- * Match `body` from `min` to `max` times, greedily; leave out `max` for no
- * upper bound. The bounds are checked when the rule is defined, not here, so
- * every check names the rule it failed in.
+ * Match `body` exactly `count` times, as `repeat(digit, 4)`, or from `min` to
+ * `max` times, greedily, as `repeat(digit, { min: 1, max: 3 })`; leave out
+ * `max` for no upper bound. A count is the same node as equal bounds. The
+ * bounds are checked when the rule is defined, not here, so every check names
+ * the rule it failed in.
  */
 export function repeat<const $Body extends Expr>(
   body: $Body,
-  bounds: { readonly min: number; readonly max?: number },
+  count: number | { readonly min: number; readonly max?: number },
 ): Repeat<$Body> {
+  if (typeof count === "number")
+    return Object.freeze({ kind: "repeat", body, min: count, max: count });
   return Object.freeze(
-    bounds.max === undefined
-      ? { kind: "repeat", body, min: bounds.min }
-      : { kind: "repeat", body, min: bounds.min, max: bounds.max },
+    count.max === undefined
+      ? { kind: "repeat", body, min: count.min }
+      : { kind: "repeat", body, min: count.min, max: count.max },
   );
 }

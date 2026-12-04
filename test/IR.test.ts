@@ -22,7 +22,7 @@ const every = grammar()
       optional(sign),
       optional(base),
       oneOrMore(digit),
-      zeroOrMore(sequence([literal(","), repeat(digit, { min: 3, max: 3 })])),
+      zeroOrMore(sequence([literal(","), repeat(digit, 3)])),
       repeat(literal("!"), { min: 2 }),
     ]),
   )
@@ -42,6 +42,13 @@ test("an unbounded repetition omits max rather than holding undefined", () => {
   expect(bounded.max).toBe(5);
   expect(zeroOrMore(literal("a")).min).toBe(0);
   expect(oneOrMore(literal("a")).min).toBe(1);
+});
+
+test("an exact count is the same node as equal bounds", () => {
+  const counted = repeat(literal("a"), 3);
+
+  expect(counted).toStrictEqual(repeat(literal("a"), { min: 3, max: 3 }));
+  expect(Object.isFrozen(counted)).toBe(true);
 });
 
 test("subexpressions lists direct children in order, never a reference target", () => {

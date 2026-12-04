@@ -65,7 +65,7 @@ export function describe(expr: Expr): string {
 
 const bounded = grammar()
   .define("digit", () => range("0", "9"))
-  .define("triple", ({ digit }) => repeat(digit, { min: 3, max: 3 }))
+  .define("triple", ({ digit }) => repeat(digit, 3))
   .define("bangs", () => repeat(literal("!"), { min: 1 }))
   .compose();
 

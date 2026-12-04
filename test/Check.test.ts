@@ -173,8 +173,9 @@ describe("repetition bounds", () => {
       .define("exact", () => repeat(literal("a"), { min: 3, max: 3 }))
       .define("ranged", () => repeat(literal("a"), { min: 0, max: 4 }))
       .define("atLeast", () => repeat(literal("a"), { min: 2 }))
+      .define("count", () => repeat(literal("a"), 3))
       .compose();
-    expect(composed.rules).toHaveLength(3);
+    expect(composed.rules).toHaveLength(4);
   });
 
   const bounds: readonly (readonly [number, number | undefined])[] = [
@@ -196,6 +197,25 @@ describe("repetition bounds", () => {
     expect(error.rule).toBe("bad");
     expect(error.min).toBe(min);
     expect(error.max).toBe(max);
+  });
+
+  const counts: readonly (readonly [number])[] = [
+    [-1],
+    [1.5],
+    [Number.NaN],
+    [0],
+    [Number.POSITIVE_INFINITY],
+  ];
+
+  test.each(counts)("reject count %p", ({ row: [count] }) => {
+    const error = attest.throws(AsterError.InvalidRepetitionError, () =>
+      grammar().define("bad", () => repeat(literal("a"), count)),
+    );
+    expect(error.name).toBe("@ghostry/aster:InvalidRepetitionError");
+    expect(error.rule).toBe("bad");
+    expect(error.min).toBe(count);
+    expect(error.max).toBe(count);
+    expect(error.message).toContain(`repeats exactly ${String(count)} times`);
   });
 });
 

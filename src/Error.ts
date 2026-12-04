@@ -151,11 +151,14 @@ export namespace AsterError {
     ) {
       super();
       this.name = "@ghostry/aster:InvalidRepetitionError";
+      const times = Object.is(min, max)
+        ? `exactly ${String(min)}`
+        : `between ${String(min)} and `
+          + `${max === undefined ? "unbounded" : String(max)}`;
       this.message =
-        `Rule "${rule}" repeats between ${String(min)} and `
-        + `${max === undefined ? "unbounded" : String(max)} times. The `
-        + `minimum must be a non-negative integer, and a maximum must be an `
-        + `integer of at least 1 and at least the minimum.`;
+        `Rule "${rule}" repeats ${times} times. The minimum must be a `
+        + `non-negative integer, and a maximum must be an integer of at least `
+        + `1 and at least the minimum.`;
     }
   }
 

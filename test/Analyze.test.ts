@@ -436,13 +436,7 @@ describe("allowedComplexity", () => {
 const blowup = (n: number) =>
   grammar()
     .define("blowup", () =>
-      zeroOrMore(
-        either(
-          sequence([a, repeat(either(a, b), { min: n, max: n }), a]),
-          a,
-          b,
-        ),
-      ),
+      zeroOrMore(either(sequence([a, repeat(either(a, b), n), a]), a, b)),
     )
     .compose();
 
