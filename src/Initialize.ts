@@ -1,20 +1,20 @@
 import { analyze } from "./Analyze.ts";
-import { anchor, emit, type Fragment } from "./Emit.ts";
+import { anchor, anchors, emit, type Anchors, type Fragment } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
 import { toParser } from "./Parse.ts";
 import type { Analysis, Config, Grammar, Initialized } from "./Types.ts";
 
-/**
- * How severe each complexity is. A pattern is rejected when it is more severe
- * than `allowedComplexity`, so allowing `"exponential"`, the worst there is,
- * turns the check off.
- */
 /**
  * The default `analysisBudget`, from measurements on the realistic grammar and
  * the fuzzer's random grammars (see AGENTS.md).
  */
 const DEFAULT_BUDGET = 1_000_000;
 
+/**
+ * How severe each complexity is. A pattern is rejected when it is more severe
+ * than `allowedComplexity`, so allowing `"exponential"`, the worst there is,
+ * turns the check off.
+ */
 const SEVERITY: Readonly<Record<Analysis["complexity"], number>> = {
   linear: 0,
   polynomial: 1,
@@ -51,13 +51,17 @@ export function initialize(config: Config = {}): Initialized {
     grammar: Grammar,
     rule: string,
     fragment: Fragment,
-    anchored: boolean,
+    ends: Anchors,
   ): Analysis => {
     const frozen = Object.isFrozen(grammar) && Object.isFrozen(grammar.rules);
-    const key = `${anchored ? "^" : ""}${rule}`;
+    /**
+     * The ends take a fixed two characters before the name, so no rule's key
+     * can be another's: a rule named `^x` is not `x` anchored.
+     */
+    const key = `${ends.start ? "^" : "-"}${ends.end ? "$" : "-"}${rule}`;
     const known = frozen ? cache.get(grammar)?.get(key) : undefined;
     if (known !== undefined) return known;
-    const found = analyze(fragment.node, rule, anchored, budget);
+    const found = analyze(fragment.node, rule, ends, budget);
     if (frozen) {
       const entries = cache.get(grammar) ?? new Map<string, Analysis>();
       cache.set(grammar, entries.set(key, found));
@@ -67,30 +71,22 @@ export function initialize(config: Config = {}): Initialized {
 
   const instance: Initialized = {
     toPattern(grammar, rule, options = {}) {
+      const ends = anchors(options.anchored);
       const fragment = emit(grammar, rule);
       if (limit < SEVERITY.exponential) {
-        const found = analysisOf(
-          grammar,
-          rule,
-          fragment,
-          options.anchored !== false,
-        );
+        const found = analysisOf(grammar, rule, fragment, ends);
         if (found.complexity !== "linear" && SEVERITY[found.complexity] > limit)
           throw new AsterError.VulnerablePatternError(rule, found);
       }
-      return anchor(fragment, options);
+      return anchor(fragment, ends);
     },
     toRegExp(grammar, rule, options) {
       return new RegExp(instance.toPattern(grammar, rule, options), "v");
     },
     toParser,
     analyze(grammar, rule, options = {}) {
-      return analysisOf(
-        grammar,
-        rule,
-        emit(grammar, rule),
-        options.anchored !== false,
-      );
+      const ends = anchors(options.anchored);
+      return analysisOf(grammar, rule, emit(grammar, rule), ends);
     },
   };
   return instance;

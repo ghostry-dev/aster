@@ -13,12 +13,19 @@ import {
   union,
   zeroOrMore,
   type Grammar,
+  type PatternOptions,
   type RuleNames,
 } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
 import { attest, describe, expect, test } from "./index.ts";
 import { deep } from "./fixtures/deep.ts";
 import { realistic } from "./stress/Realistic.ts";
+
+/**
+ * Every `anchored` a call accepts. Indexing an optional property adds
+ * `undefined`, which `exactOptionalPropertyTypes` will not pass back.
+ */
+type Anchored = Exclude<PatternOptions["anchored"], undefined>;
 
 const { toPattern, toRegExp } = initialize();
 
@@ -93,6 +100,70 @@ describe("pattern shape", () => {
     expect(regex.exec("a dog.7 here")?.[0]).toBe("dog.7");
     expect(toRegExp(shapes, "dotted").test("a dog.7 here")).toBe(false);
   });
+
+  test('"start" and "end" pin one end, grouping a top-level alternation', () => {
+    expect(toPattern(shapes, "word", { anchored: "start" })).toBe(
+      "^(?:cat|dog)",
+    );
+    expect(toPattern(shapes, "word", { anchored: "end" })).toBe("(?:cat|dog)$");
+    expect(toPattern(shapes, "digit", { anchored: "start" })).toBe("^[0-9]");
+    expect(toPattern(shapes, "digit", { anchored: "end" })).toBe("[0-9]$");
+    expect(toPattern(shapes, "blank", { anchored: "start" })).toBe("^");
+    expect(toPattern(shapes, "blank", { anchored: "end" })).toBe("$");
+    expect(toPattern(shapes, "word", { anchored: true })).toBe(
+      toPattern(shapes, "word"),
+    );
+  });
+
+  /**
+   * `"start"` accepts an input that begins with a match, and `"end"` one that
+   * ends with a match, under both flags.
+   */
+  const pinned: readonly (readonly [Anchored, string, boolean])[] = [
+    ["start", "dog.7", true],
+    ["start", "dog.7 here", true],
+    ["start", "cat.12", true],
+    ["start", "a dog.7", false],
+    ["start", "dog.", false],
+    ["end", "dog.7", true],
+    ["end", "a dog.7", true],
+    ["end", "hotdog.7", true],
+    ["end", "dog.7 here", false],
+    ["end", "dog.77x", false],
+    [true, "dog.7 here", false],
+    [false, "a dog.7 here", true],
+  ];
+
+  test.each(pinned)(
+    "anchored: %p, dotted on %p is %p",
+    ({ row: [anchored, input, expected] }) => {
+      const source = toPattern(shapes, "dotted", { anchored });
+      for (const flags of ["v", "u"])
+        expect(new RegExp(source, flags).test(input)).toBe(expected);
+    },
+  );
+
+  test.each(["both", "none", "Start", null, 0, 1] as const)(
+    "anchored: %p throws rather than falling back",
+    ({ row }) => {
+      for (const call of [
+        // @ts-expect-error not an anchoring
+        () => toPattern(shapes, "word", { anchored: row }),
+        // @ts-expect-error not an anchoring
+        () => toRegExp(shapes, "word", { anchored: row }),
+        // @ts-expect-error not an anchoring
+        () => initialize().analyze(shapes, "word", { anchored: row }),
+      ]) {
+        const error = attest.throws(AsterError.InvalidOptionError, call);
+        expect(error.name).toBe("@ghostry/aster:InvalidOptionError");
+        expect([error.option, error.value]).toEqual(["anchored", row]);
+        expect(error.message).toBe(
+          `toPattern(), toRegExp(), and analyze() do not accept `
+            + `${JSON.stringify(row)} for "anchored".`,
+        );
+      }
+    },
+  );
 
   test("toRegExp compiles the same source with the v flag", () => {
     const regex = toRegExp(shapes, "hex");

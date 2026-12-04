@@ -234,12 +234,12 @@ test(
 );
 
 /**
- * The ReDoS analysis is exact: on random grammars, anchored and as a search, it
- * agrees with recheck's automaton checker, which models match priority the same
- * way. A finding that fell back to the priority-free analysis, past the budget,
- * only has to be at least as severe. recheck is slower than everything else
- * here, so this covers a third of the seeds, and skips a pattern recheck cannot
- * decide.
+ * The ReDoS analysis is exact: on random grammars, anchored at either end,
+ * both, or neither, it agrees with recheck's automaton checker, which models
+ * match priority the same way. A finding that fell back to the priority-free
+ * analysis, past the budget, only has to be at least as severe. recheck is
+ * slower than everything else here, so this covers a third of the seeds, and
+ * skips a pattern recheck cannot decide.
  */
 test(
   `the analysis agrees with recheck on ${Math.ceil(RUNS / 3)} random grammars`,
@@ -260,7 +260,7 @@ test(
       const seed = SEED + run;
       const { grammar } = draw(new Random(seed));
       for (const { name: rule } of grammar.rules)
-        for (const anchored of [true, false]) {
+        for (const anchored of [true, false, "start", "end"] as const) {
           const ours = analyze(grammar, rule, { anchored });
           const pattern = toPattern(grammar, rule, { anchored });
           const theirs = checkSync(pattern, "u", { checker: "automaton" });

@@ -82,26 +82,45 @@ const NOTHING: Fragment = {
 };
 
 /**
- * The pattern source for one rule, anchored unless asked otherwise. Written for
- * the `v` flag and valid with the same meaning under `u`, with no capturing
- * groups.
+ * Which ends of the input a pattern is pinned to. The analysis needs the two
+ * apart: an unpinned start makes the engine retry at every offset, and an
+ * unpinned end lets it stop at the first match it reaches.
  */
-export function pattern(
-  grammar: Grammar,
-  rule: string,
-  options: PatternOptions = {},
-): string {
-  return anchor(emit(grammar, rule), options);
+export interface Anchors {
+  readonly start: boolean;
+  readonly end: boolean;
 }
 
 /**
- * Wrap a rule's fragment in `^…$`, grouping a top-level alternation so the
- * anchors bind to all of it.
+ * The ends an `anchored` option pins. Any other value throws, so a misspelled
+ * one cannot fall back to pinning both.
  */
-export function anchor(fragment: Fragment, options: PatternOptions): string {
+export function anchors(anchored: PatternOptions["anchored"]): Anchors {
+  switch (anchored) {
+    case undefined:
+    case true:
+      return { start: true, end: true };
+    case "start":
+      return { start: true, end: false };
+    case "end":
+      return { start: false, end: true };
+    case false:
+      return { start: false, end: false };
+    default:
+      throw new AsterError.InvalidOptionError("anchored", anchored);
+  }
+}
+
+/**
+ * Pin a rule's fragment to the ends `anchors` asks for, grouping a top-level
+ * alternation so an anchor binds to all of it: `^cat|dog` would pin only
+ * `cat`.
+ */
+export function anchor(fragment: Fragment, { start, end }: Anchors): string {
   const { text, level } = fragment;
-  if (options.anchored === false) return text;
-  return level === ALTERNATION ? `^(?:${text})$` : `^${text}$`;
+  if (!start && !end) return text;
+  const body = level === ALTERNATION ? `(?:${text})` : text;
+  return `${start ? "^" : ""}${body}${end ? "$" : ""}`;
 }
 
 /**

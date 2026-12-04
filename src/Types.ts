@@ -410,14 +410,19 @@ export type Parser<$Node> = (input: string) => ParseResult<$Node>;
  */
 export interface PatternOptions {
   /**
-   * Whether the pattern must match the whole input: `^(?:…)$`. Defaults to
-   * `true`, which is what the parser accepts and what a JSON Schema `pattern`
-   * needs to mean "is a valid X" rather than "contains a valid X". Set it to
-   * `false` to search for a match inside a longer string. A search retries at
-   * every offset, so it can be slower than the anchored pattern: `a*b` is
-   * linear anchored and quadratic as a search.
+   * Which ends of the input the pattern is pinned to. `true`, the default, pins
+   * both, `^(?:…)$`, so the whole input must match: that is what the parser
+   * accepts, and what a JSON Schema `pattern` needs to mean "is a valid X"
+   * rather than "contains a valid X". `"start"` pins only the start, `^(?:…)`,
+   * to test whether the input begins with a match, and `"end"` only the end,
+   * `(?:…)$`, to test whether it ends with one. `false` pins neither, to search
+   * for a match anywhere in a longer string.
+   *
+   * A pattern not pinned at the start is retried at every offset, so it can be
+   * slower than the anchored one: `[a-z]+` is linear anchored and quadratic as
+   * `"end"`, on a long run of letters followed by anything else.
    */
-  readonly anchored?: boolean;
+  readonly anchored?: boolean | "start" | "end";
 }
 
 /**
@@ -507,11 +512,12 @@ export interface Config {
  */
 export interface Initialized {
   /**
-   * The pattern source for a rule: anchored unless `anchored: false`, written
-   * for the `v` flag and valid with the same meaning under `u`, so it can serve
-   * as a JSON Schema `pattern`, and free of capturing groups. Throws
-   * `VulnerablePatternError` if the pattern is slower than
-   * `allowedComplexity`.
+   * The pattern source for a rule: pinned to both ends of the input unless
+   * `anchored` says otherwise, written for the `v` flag and valid with the same
+   * meaning under `u`, so it can serve as a JSON Schema `pattern`, and free of
+   * capturing groups. Throws `VulnerablePatternError` if the pattern is slower
+   * than `allowedComplexity`, and `InvalidOptionError` for an `anchored` it
+   * does not accept.
    */
   toPattern<$Grammar extends Grammar>(
     grammar: $Grammar,

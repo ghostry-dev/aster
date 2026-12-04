@@ -1,5 +1,5 @@
 import { contains, intersect, merge, type CodePointSet } from "./CodePoints.ts";
-import type { Regex } from "./Emit.ts";
+import type { Anchors, Regex } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
 import type { Analysis, Attack } from "./Types.ts";
 
@@ -273,9 +273,11 @@ class Automaton {
 /**
  * Analyze the pattern a fragment's structure describes. `root` is the name of
  * the rule the pattern is for, which a finding names when no inner rule
- * encloses it. An unanchored pattern is searched for at every start offset,
- * which the analysis models as a leading `[^]*?`: that is why `a*b` is
- * quadratic as a search and linear when anchored.
+ * encloses it. A pattern not anchored at the start is searched for at every
+ * offset, which the analysis models as a leading `[^]*?`: that is why `a*b` is
+ * quadratic as a search and linear when anchored. One not anchored at the end
+ * succeeds wherever it reaches `accept`, so the engine stops at its first
+ * match, which only the exact search accounts for.
  *
  * The sound search runs first, on the automaton alone. Only a superlinear
  * finding is refined by the exact search, which can lower its severity but
@@ -285,14 +287,14 @@ class Automaton {
 export function analyze(
   regex: Regex,
   root: string,
-  anchored: boolean,
+  anchors: Anchors,
   budget: number,
 ): Analysis {
-  const automaton = new Automaton(...thompson(regex, anchored));
+  const automaton = new Automaton(...thompson(regex, anchors.start));
   const sound = soundly(automaton, root);
   if (sound.complexity === "linear" || budget <= 0) return sound;
   try {
-    return exactly(automaton, root, anchored, new Budget(budget));
+    return exactly(automaton, root, anchors.end, new Budget(budget));
   } catch (error) {
     if (error instanceof OverBudget) return sound;
     throw error;
@@ -361,10 +363,10 @@ function soundly(automaton: Automaton, root: string): Analysis {
 function exactly(
   automaton: Automaton,
   root: string,
-  anchored: boolean,
+  anchoredEnd: boolean,
   budget: Budget,
 ): Analysis {
-  const lookahead = new Lookahead(automaton, anchored, budget);
+  const lookahead = new Lookahead(automaton, anchoredEnd, budget);
   const looks = lookahead.size;
   if (automaton.states.length * looks > Number.MAX_SAFE_INTEGER)
     throw new OverBudget();
@@ -375,7 +377,8 @@ function exactly(
    * The targets of an ordered closure the engine tries when the remaining input
    * has look-ahead `look`: all of them up to and including the first that
    * succeeds. `accept` succeeds where the look-ahead contains it, and otherwise
-   * (anchored, before the end) is a dead end the engine backs out of.
+   * (anchored at the end, before the end) is a dead end the engine backs out
+   * of.
    */
   const tried = (
     targets: readonly number[],
@@ -613,7 +616,8 @@ class Budget {
  * offset is the set of states that would succeed on the input from there: a
  * `char` state that accepts the next code point and whose ε-closure reaches one
  * that succeeds on the rest, plus `accept` wherever reaching it is success,
- * which is everywhere for a search and only at the end when anchored.
+ * which is everywhere for a pattern not anchored at the end and only at the end
+ * of the input for one that is.
  *
  * It is built by subset construction from the end of the input over atoms, the
  * ranges into which every `char` state's set cuts the code points, so that two
@@ -636,7 +640,7 @@ class Lookahead {
   } | null)[] = [];
   readonly #moves = new Map<string, readonly Move[]>();
 
-  constructor(automaton: Automaton, anchored: boolean, budget: Budget) {
+  constructor(automaton: Automaton, anchoredEnd: boolean, budget: Budget) {
     this.#automaton = automaton;
     this.#atoms = atoms(automaton);
     const { accept } = automaton;
@@ -664,7 +668,7 @@ class Lookahead {
         const members = before.filter((state) =>
           contains(automaton.set(state), atom[0]),
         );
-        if (!anchored) members.push(accept);
+        if (!anchoredEnd) members.push(accept);
         members.sort((x, y) => x - y);
         const step = { from: look, char: representative([atom]) };
         const to = intern(members, step);
@@ -805,7 +809,10 @@ function printable(point: number): boolean {
  * and then nested optional copies, `x{1,3}` as `x(?:x(?:x)?)?`: that is how a
  * counter behaves, where `xx?x?` would add ambiguity the engine does not have.
  */
-function thompson(root: Regex, anchored: boolean): [readonly State[], number] {
+function thompson(
+  root: Regex,
+  anchoredStart: boolean,
+): [readonly State[], number] {
   const states: State[] = [];
   const push = (state: State): number => {
     states.push(state);
@@ -961,11 +968,11 @@ function thompson(root: Regex, anchored: boolean): [readonly State[], number] {
 
   const accept = push({ op: "accept" });
   patch(result.hole, accept);
-  if (anchored) return [states, result.start];
+  if (anchoredStart) return [states, result.start];
 
   /**
-   * The search loop a non-anchored match runs: try here, else consume any code
-   * point and try again.
+   * The search loop a match not anchored at the start runs: try here, else
+   * consume any code point and try again.
    */
   const advance = push({ op: "char", set: ANY, rules: null, next: -1 });
   const start = push({
@@ -1559,7 +1566,8 @@ function enclosing(
 
 /**
  * The innermost rule enclosing both, where `null` (outside every rule, which
- * only the search loop of an unanchored pattern is) constrains nothing.
+ * only the search loop of a pattern not anchored at the start is) constrains
+ * nothing.
  */
 function ancestor(left: Rules | null, right: Rules | null): Rules | null {
   if (left === null) return right;

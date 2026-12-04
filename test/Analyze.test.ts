@@ -14,6 +14,7 @@ import {
   type Analysis,
   type Attack,
   type Grammar,
+  type PatternOptions,
   type RuleNames,
 } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
@@ -21,6 +22,12 @@ import { checkSync } from "recheck";
 import { attest, describe, expect, test } from "./index.ts";
 import { deep } from "./fixtures/deep.ts";
 import { realistic } from "./stress/Realistic.ts";
+
+/**
+ * Every `anchored` a call accepts. Indexing an optional property adds
+ * `undefined`, which `exactOptionalPropertyTypes` will not pass back.
+ */
+type Anchored = Exclude<PatternOptions["anchored"], undefined>;
 
 const { analyze, toPattern, toRegExp, toParser } = initialize({
   allowedComplexity: "exponential",
@@ -220,6 +227,43 @@ describe("verdicts", () => {
     },
   );
 
+  /**
+   * Pinned only at the start, a pattern is tried once and stops at its first
+   * match, so it is never slower than as a search, and loses the search's extra
+   * degree. Pinned only at the end, it is retried at every offset and succeeds
+   * only at the end, so every loop that can fail to reach it costs a degree: a
+   * single `[a-z]+` is quadratic.
+   */
+  const pinned: readonly (readonly [
+    Shape,
+    "start" | "end",
+    Analysis["complexity"],
+    number,
+  ])[] = [
+    ["twoLoops", "start", "linear", 0],
+    ["nested", "start", "linear", 0],
+    ["guarded", "start", "linear", 0],
+    ["anchoredTail", "start", "linear", 0],
+    ["retried", "start", "polynomial", 2],
+    ["early", "start", "exponential", 0],
+    ["letters", "end", "polynomial", 2],
+    ["anchoredTail", "end", "polynomial", 2],
+    ["twoLoops", "end", "polynomial", 3],
+    ["guarded", "end", "exponential", 0],
+    ["nested", "end", "exponential", 0],
+  ];
+
+  test.each(pinned)(
+    "anchored: %p, %s is %s",
+    ({ row: [rule, anchored, complexity, degree] }) => {
+      const found = analyze(shapes, rule, { anchored });
+      expect(found.complexity).toBe(complexity);
+      if (found.complexity === "linear") return;
+      expect(found.exact).toBe(true);
+      if (found.complexity === "polynomial") expect(found.degree).toBe(degree);
+    },
+  );
+
   test("every rule of the realistic grammar is linear", () => {
     const slow = realistic.rules
       .filter(({ name }) => analyze(realistic, name).complexity !== "linear")
@@ -255,7 +299,7 @@ function slowsAt(
  * where a linear pattern would take microseconds, and the parser stays fast.
  */
 describe("attacks", () => {
-  const vulnerable = (rule: Shape, anchored = true): Attack => {
+  const vulnerable = (rule: Shape, anchored: Anchored = true): Attack => {
     const found = analyze(shapes, rule, { anchored });
     if (found.complexity === "linear") throw new Error(`${rule} is linear`);
     return found.attack;
@@ -303,6 +347,21 @@ describe("attacks", () => {
     expect(slowsAt(regex, attack, (n) => n * 2, 1 << 20)).toBeDefined();
   });
 
+  test('anchored: "start", early is exponential in the engine', () => {
+    const attack = vulnerable("early", "start");
+    const regex = toRegExp(shapes, "early", { anchored: "start" });
+    expect(slowsAt(regex, attack, (n) => n + 1, 60)).toBeDefined();
+  });
+
+  test('anchored: "end", letters is superlinear in the engine', () => {
+    const attack = vulnerable("letters", "end");
+    const regex = toRegExp(shapes, "letters", { anchored: "end" });
+    expect(slowsAt(regex, attack, (n) => n * 2, 1 << 20)).toBeDefined();
+    expect(
+      slowsAt(toRegExp(shapes, "letters"), attack, (n) => n * 2, 1 << 20),
+    ).toBeUndefined();
+  });
+
   test("a linear pattern does not slow on the same input", () => {
     const attack = vulnerable("twoLoops");
     expect(
@@ -314,9 +373,10 @@ describe("attacks", () => {
 /**
  * recheck is an independent ReDoS checker, with an automaton-based mode that
  * models match priority the way the analysis does, so the two must agree
- * exactly, anchored and as a search. As a search the priority-free fallback
- * disagrees: an unanchored `[a-z]+` stops at its first match, and only priority
- * shows it, so the fallback reports the search loop's extra degree.
+ * exactly, anchored at either end, both, or neither. As a search the
+ * priority-free fallback disagrees: an unanchored `[a-z]+` stops at its first
+ * match, and only priority shows it, so the fallback reports the search loop's
+ * extra degree.
  *
  * recheck takes seconds on patterns of several hundred characters, so the
  * realistic grammar is compared on its shorter rules.
@@ -332,7 +392,7 @@ describe("agreement with recheck", () => {
   const compare = (
     grammar: Grammar,
     rule: string,
-    anchored: boolean,
+    anchored: Anchored,
     instance = initialize({ allowedComplexity: "exponential" }),
   ) => {
     const mine: Analysis = instance.analyze(grammar, rule, { anchored });
@@ -360,18 +420,24 @@ describe("agreement with recheck", () => {
     && (result.ours[0] ?? 0) * 100 + (result.ours[1] ?? 0)
       < (result.theirs[0] ?? 0) * 100 + (result.theirs[1] ?? 0);
 
-  test.each([true, false])("anchored: %p, every shape agrees", ({ row }) => {
-    const results = shapes.rules.map(({ name }) => compare(shapes, name, row));
-    expect(results.filter(differs)).toEqual([]);
-  });
+  test.each([true, false, "start", "end"] as const)(
+    "anchored: %p, every shape agrees",
+    ({ row }) => {
+      const results = shapes.rules.map(({ name }) =>
+        compare(shapes, name, row),
+      );
+      expect(results.filter(differs)).toEqual([]);
+    },
+  );
 
-  test("the realistic grammar's shorter rules agree, anchored and as searches", () => {
+  test("the realistic grammar's shorter rules agree, however anchored", () => {
     const results = realistic.rules
       .filter(({ name }) => toPattern(realistic, name).length < 200)
-      .flatMap(({ name }) => [
-        compare(realistic, name, true),
-        compare(realistic, name, false),
-      ]);
+      .flatMap(({ name }) =>
+        ([true, false, "start", "end"] as const).map((anchored) =>
+          compare(realistic, name, anchored),
+        ),
+      );
     expect(results.filter(differs)).toEqual([]);
     expect(
       results.filter((result) => result !== undefined).length,
@@ -570,6 +636,38 @@ describe("caching", () => {
       .define("rule", () => body)
       .compose();
     expect(Object.isFrozen(composed.rules[0]?.body)).toBe(true);
+  });
+
+  test("each anchoring is cached apart", () => {
+    const instance = initialize({ allowedComplexity: "exponential" });
+    const verdicts = () =>
+      ([true, "start", "end", false] as const).map((anchored) => {
+        const found = instance.analyze(shapes, "twoLoops", { anchored });
+        return found.complexity === "polynomial"
+          ? found.degree
+          : found.complexity;
+      });
+    expect(verdicts()).toEqual([2, "linear", 3, "linear"]);
+    expect(verdicts()).toEqual([2, "linear", 3, "linear"]);
+  });
+
+  test("a rule whose name starts with an anchor has its own entry", () => {
+    const tail = () => sequence([zeroOrMore(a), b]);
+    const composed = grammar()
+      .define("tail", tail)
+      .define("^tail", tail)
+      .define("^$tail", tail)
+      .compose();
+    const instance = initialize();
+    expect(instance.analyze(composed, "tail").complexity).toBe("linear");
+    for (const anchored of [false, "end"] as const)
+      expect(instance.analyze(composed, "^tail", { anchored })).toMatchObject({
+        complexity: "polynomial",
+        degree: 2,
+      });
+    expect(
+      instance.analyze(composed, "^$tail", { anchored: "end" }),
+    ).toMatchObject({ complexity: "polynomial", degree: 2 });
   });
 
   test("a grammar that arrived as data is analyzed every time", () => {

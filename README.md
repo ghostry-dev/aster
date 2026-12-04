@@ -130,7 +130,7 @@ The parser runs in linear time for every grammar, so it is the safe way to read 
 
 ## Ready for JSON Schema
 
-Patterns are anchored, have no capturing groups, and mean the same under the `u` flag as under `v`, so a pattern works as a JSON Schema `pattern` exactly as `toPattern` returns it. See [Regex output](https://docs.ghostry.dev/aster/guides/regex).
+Patterns are anchored at both ends unless you ask for one end or neither, have no capturing groups, and mean the same under the `u` flag as under `v`, so a pattern works as a JSON Schema `pattern` exactly as `toPattern` returns it. See [Regex output](https://docs.ghostry.dev/aster/guides/regex).
 
 ## Errors that say where
 

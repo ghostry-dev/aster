@@ -334,6 +334,31 @@ export namespace AsterError {
   }
 
   /**
+   * Thrown by `toPattern`, `toRegExp`, and `analyze` when an option has a value
+   * they do not accept. A misspelled `anchored` is an error rather than a
+   * fallback, so it cannot silently pin a pattern to ends the caller did not
+   * ask for.
+   */
+  export class InvalidOptionError extends AsterError {
+    constructor(
+      /**
+       * The option.
+       */
+      public readonly option: string,
+      /**
+       * The value it was given.
+       */
+      public readonly value: unknown,
+    ) {
+      super();
+      this.name = "@ghostry/aster:InvalidOptionError";
+      this.message =
+        `toPattern(), toRegExp(), and analyze() do not accept `
+        + `${show(value)} for "${option}".`;
+    }
+  }
+
+  /**
    * Thrown by `.define()` when a rule body holds a value that is not an
    * expression of a known kind. Only reachable from a hand-built body.
    */

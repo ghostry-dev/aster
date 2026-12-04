@@ -52,13 +52,14 @@ export {
  * exact, accounting for the engine stopping at its first match, within
  * `analysisBudget` steps.
  *
- * Patterns are anchored unless `anchored: false`, written for the `v` flag and
- * valid with the same meaning under `u` (so they serve as a JSON Schema
- * `pattern`), and capture-free. The parser accepts exactly the strings the
- * regex accepts, returns the derivation JS regex backtracking would pick as a
- * typed {@link Node} tree with spans, and returns a {@link ParseFailure} for an
- * input that does not match: the furthest offset any derivation reached, what
- * was expected there, and a message with its line and column.
+ * Patterns are pinned to both ends of the input unless `anchored` is `"start"`,
+ * `"end"`, or `false`, written for the `v` flag and valid with the same meaning
+ * under `u` (so they serve as a JSON Schema `pattern`), and capture-free. The
+ * parser accepts exactly the strings the anchored regex accepts, returns the
+ * derivation JS regex backtracking would pick as a typed {@link Node} tree with
+ * spans, and returns a {@link ParseFailure} for an input that does not match:
+ * the furthest offset any derivation reached, what was expected there, and a
+ * message with its line and column.
  */
 export { initialize } from "./Initialize.ts";
 
@@ -70,9 +71,10 @@ export { initialize } from "./Initialize.ts";
  * `NoAlternativesError`, `NullableQuantifierError`, and
  * `InvalidExpressionError`, each naming the rule. `initialize` throws
  * `InvalidConfigError` for an option it does not accept. `toPattern`/`toRegExp`
- * throw `VulnerablePatternError` for a pattern slower than `allowedComplexity`.
- * `toPattern`/`toRegExp`/`toParser`/`analyze` throw `UnknownRuleError`, plus
- * any of those for a grammar that arrived as data.
+ * throw `VulnerablePatternError` for a pattern slower than `allowedComplexity`,
+ * and they and `analyze` throw `InvalidOptionError` for an `anchored` they do
+ * not accept. `toPattern`/`toRegExp`/`toParser`/`analyze` throw
+ * `UnknownRuleError`, plus any of those for a grammar that arrived as data.
  */
 export { AsterError } from "./Error.ts";
 
