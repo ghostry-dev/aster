@@ -1,3 +1,5 @@
+import { complement, type CodePointSet } from "./CodePoints.ts";
+import { hidden } from "./Escape.ts";
 import { Source, SourceSpan } from "./Source.ts";
 import type { Expectation, ParseFailure } from "./Types.ts";
 
@@ -28,6 +30,10 @@ export function failure(
 /**
  * An expectation as a person reads it: a rule by name, characters as a quoted
  * character or a class, and the end of the input in words.
+ *
+ * A class is written negated, `[^"]`, when that is shorter, as the emitter
+ * writes one, so an `except` reads as what it leaves out rather than as ranges
+ * that end at U+10FFFF. A class of every code point is "any character".
  */
 function describe(expectation: Expectation): string {
   switch (expectation.kind) {
@@ -43,20 +49,54 @@ function describe(expectation: Expectation): string {
         && only[0] === only[1]
       )
         return quote(only[0]);
-      const members = expectation.ranges.map(([from, to]) =>
-        from === to ? escape(from) : `${escape(from)}-${escape(to)}`,
-      );
-      return `[${members.join("")}]`;
+      const set: CodePointSet = expectation.ranges.map(([from, to]) => [
+        from.codePointAt(0) ?? 0,
+        to.codePointAt(0) ?? 0,
+      ]);
+      const missing = complement(set);
+      if (missing.length === 0) return "any character";
+      const positive = `[${members(set)}]`;
+      const negated = `[^${members(missing)}]`;
+      return negated.length < positive.length ? negated : positive;
     }
   }
 }
 
+function members(set: CodePointSet): string {
+  return set
+    .map(([from, to]) => {
+      const start = escape(String.fromCodePoint(from));
+      return from === to
+        ? start
+        : `${start}-${escape(String.fromCodePoint(to))}`;
+    })
+    .join("");
+}
+
 /**
  * JSON's escaping, which makes control characters, quotes, and lone surrogates
- * visible.
+ * visible, extended to the other characters the pattern escaper hides, such as
+ * DEL and U+10FFFF, which JSON leaves as they are. Those are written as JSON
+ * writes an escape, one `\\u` per UTF-16 code unit, so every escape in a
+ * message is still a valid JSON string escape.
  */
 function escape(text: string): string {
-  return JSON.stringify(text).slice(1, -1);
+  let escaped = "";
+  for (const character of text) {
+    const json = JSON.stringify(character).slice(1, -1);
+    escaped +=
+      json === character && hidden(character.codePointAt(0) ?? 0)
+        ? units(character)
+        : json;
+  }
+  return escaped;
+}
+
+function units(character: string): string {
+  let escaped = "";
+  for (let index = 0; index < character.length; index += 1)
+    escaped += `\\u${character.charCodeAt(index).toString(16).padStart(4, "0")}`;
+  return escaped;
 }
 
 function quote(text: string): string {

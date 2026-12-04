@@ -44,6 +44,7 @@ const EITHER = 4;
 const OPTIONAL = 5;
 const REPEAT = 6;
 const UNION = 7;
+const EXCEPT = 8;
 
 const KINDS = {
   literal: LITERAL,
@@ -52,6 +53,7 @@ const KINDS = {
   sequence: SEQUENCE,
   either: EITHER,
   union: UNION,
+  except: EXCEPT,
   optional: OPTIONAL,
   repeat: REPEAT,
 } as const;
@@ -168,10 +170,12 @@ const NONE: unknown[] = [];
  * frames, and lets the trace decide every choice: which alternative of an
  * `either` or a `union`, whether an `optional` was taken, how many times a
  * repetition ran. Between choices it advances a cursor over the input by what
- * each literal and range consumed, which is where leaf text comes from. A leaf
- * never gets a frame: its value is known as soon as it is reached.
- * `enter`/`exit` marks give each rule its span, and are checked against the
- * cursor.
+ * each literal, range, and except consumed, which is where leaf text comes
+ * from. A leaf never gets a frame: its value is known as soon as it is reached.
+ * An except is a leaf here, though its excluded expressions are in its table as
+ * children: the NFA compiled it to one `char` state, so the trace holds no
+ * marks from inside it. `enter`/`exit` marks give each rule its span, and are
+ * checked against the cursor.
  *
  * The loop alternates between two moves. Opening reaches a node and either
  * produces its value at once or pushes a frame and opens a child. Delivering
@@ -243,7 +247,8 @@ function replay(
           opening = false;
           break;
         }
-        case RANGE: {
+        case RANGE:
+        case EXCEPT: {
           const point = input.codePointAt(cursor) ?? 0;
           const width = point > 0xffff ? 2 : 1;
           value = input.slice(cursor, cursor + width);

@@ -1,5 +1,11 @@
 import { checkThrough } from "./Check.ts";
-import { codePoint, codePoints, type CodePointSet } from "./CodePoints.ts";
+import {
+  codePoint,
+  codePoints,
+  complement,
+  merge,
+  type CodePointSet,
+} from "./CodePoints.ts";
 import { AsterError } from "./Error.ts";
 import type { Expr, Grammar } from "./Types.ts";
 import { fold } from "./Walk.ts";
@@ -159,6 +165,8 @@ class Builder {
         return this.char([
           [codePoint(expr.from) ?? 0, codePoint(expr.to) ?? 0],
         ]);
+      case "except":
+        return this.except(own);
       case "reference":
         return this.inline(compiled.get(expr.name) ?? []);
       case "sequence":
@@ -214,6 +222,27 @@ class Builder {
     }
     const last = previous ?? this.epsilon();
     return { low, high: this.end, start: low, hole: last.hole };
+  }
+
+  /**
+   * One `char` state for every code point the excluded fragments do not match.
+   *
+   * The excluded expressions were already lowered, since the fold visits them,
+   * and each matches exactly one code point. Every `char` state in such a
+   * fragment consumes that one code point, so the union of their sets is the
+   * set the expression matches, whatever marks, splits, or inlined rules
+   * surround them. The fragments are contiguous and last in the array, so they
+   * are read and then dropped, and the `char` state takes their place.
+   */
+  except(excluded: readonly Fragment[]): Fragment {
+    const low = excluded[0]?.low ?? this.end;
+    const sets: (readonly [number, number])[] = [];
+    for (let index = low; index < this.end; index += 1) {
+      const instruction = this.instructions[index];
+      if (instruction?.op === "char") sets.push(...instruction.set);
+    }
+    truncate(this.instructions, low);
+    return this.char(complement(merge(sets)));
   }
 
   sequence(parts: readonly Fragment[]): Fragment {
@@ -458,6 +487,24 @@ function patch(
     throw new AsterError.InternalError(`state ${hole} is not a hole`);
   }
   instruction.next = target;
+}
+
+/**
+ * Drop everything from `length` on, in place.
+ *
+ * Only ever shortens: assigning `length` can also grow an array, padding it
+ * with holes, and a negative one throws a built-in `RangeError`. Either would
+ * mean the caller lost track of the array, so both are internal errors.
+ *
+ * @mutates array
+ */
+function truncate(array: unknown[], length: number): void {
+  if (!(Number.isSafeInteger(length) && length >= 0 && length < array.length)) {
+    throw new AsterError.InternalError(
+      `cannot truncate an array of ${array.length} to ${length}`,
+    );
+  }
+  array.length = length;
 }
 
 /**

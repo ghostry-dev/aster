@@ -15,7 +15,9 @@
  *   character is ever written twice in a row, and those need no escape.
  * - Characters that are invisible or that a JSON string or a line-based tool
  *   would mangle are written as `\t \n \v \f \r` or `\u{…}`: C0 and C1
- *   controls, DEL, U+2028/U+2029, U+FEFF, and lone surrogates.
+ *   controls, DEL, U+2028/U+2029, U+FEFF, lone surrogates, and noncharacters.
+ *   The last noncharacter, U+10FFFF, ends every class that runs to the end of
+ *   the code space, as the complement of an `except` usually does.
  *
  * @module
  */
@@ -62,12 +64,23 @@ function identity(point: number, syntax: ReadonlySet<string>): string {
 function invisible(point: number): string | undefined {
   const named = NAMED[point];
   if (named !== undefined) return named;
-  const hidden =
+  return hidden(point) ? `\\u{${point.toString(16).toUpperCase()}}` : undefined;
+}
+
+/**
+ * Whether a code point is invisible, or one a JSON string or a line-based tool
+ * would mangle, so that text meant for a person writes it as an escape. Failure
+ * messages use it too.
+ */
+export function hidden(point: number): boolean {
+  return (
     point < 0x20
     || (point >= 0x7f && point <= 0x9f)
     || point === 0x2028
     || point === 0x2029
     || point === 0xfeff
-    || (point >= 0xd800 && point <= 0xdfff);
-  return hidden ? `\\u{${point.toString(16).toUpperCase()}}` : undefined;
+    || (point >= 0xd800 && point <= 0xdfff)
+    || (point >= 0xfdd0 && point <= 0xfdef)
+    || (point & 0xfffe) === 0xfffe
+  );
 }

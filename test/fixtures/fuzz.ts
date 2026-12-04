@@ -28,6 +28,12 @@ const AWKWARD = [
 ];
 
 /**
+ * Code points outside every alphabet, which only an `except` matches: one in
+ * the BMP, one astral, and the last code point.
+ */
+const EXCEPTED = ["€", "𝄞", "\u{10FFFF}"];
+
+/**
  * A random grammar as data, with its alphabet. It may break a definition-time
  * rule (most often a repetition of a nullable body); the caller checks it and
  * draws again. Built top-down with an explicit stack of holes to fill, like
@@ -42,6 +48,7 @@ export function randomGrammar(random: Random): {
     alphabet.push(random.pick(AWKWARD));
 
   const rules: { name: string; body: Expr }[] = [];
+  const characters: string[] = [];
   const count = random.int(1, 5);
   for (let index = 0; index < count; index += 1) {
     const names = rules.map(({ name }) => name);
@@ -53,10 +60,11 @@ export function randomGrammar(random: Random): {
       const { depth, fill } = hole;
       const leaf = depth >= 4 || random.chance(depth * 0.2);
       const kinds = leaf
-        ? ["literal", "literal", "range", "reference"]
+        ? ["literal", "literal", "range", "reference", "except"]
         : [
             "literal",
             "range",
+            "except",
             "reference",
             "sequence",
             "sequence",
@@ -79,15 +87,14 @@ export function randomGrammar(random: Random): {
           fill({ kind: "literal", value });
           break;
         }
-        case "range": {
-          const [from, to] = [
-            random.pick(alphabet),
-            random.pick(alphabet),
-          ].sort(
-            (left, right) =>
-              (left.codePointAt(0) ?? 0) - (right.codePointAt(0) ?? 0),
-          );
-          fill({ kind: "range", from: from ?? "a", to: to ?? "a" });
+        case "range":
+          fill(randomRange(random, alphabet));
+          break;
+        case "except": {
+          const excluded: Expr[] = [];
+          for (let item = random.int(1, 2); item > 0; item -= 1)
+            excluded.push(character(random, alphabet, characters));
+          fill({ kind: "except", excluded });
           break;
         }
         case "reference":
@@ -131,8 +138,96 @@ export function randomGrammar(random: Random): {
     }
     if (root === undefined) throw new Error("no root");
     rules.push({ name: `r${index}`, body: root });
+    if (
+      root.kind === "range"
+      || root.kind === "except"
+      || (root.kind === "literal" && [...root.value].length === 1)
+    )
+      characters.push(`r${index}`);
   }
   return { grammar: { rules }, alphabet };
+}
+
+function randomRange(random: Random, alphabet: readonly string[]): Expr {
+  const [from, to] = [random.pick(alphabet), random.pick(alphabet)].sort(
+    (left, right) => (left.codePointAt(0) ?? 0) - (right.codePointAt(0) ?? 0),
+  );
+  return { kind: "range", from: from ?? "a", to: to ?? "a" };
+}
+
+/**
+ * An expression that matches exactly one code point, for an `except` to
+ * exclude: a character or a range from the alphabet, a reference to an earlier
+ * rule that is one, or an `either` or an `except` of those. Its depth is fixed,
+ * so it is built directly rather than through holes.
+ */
+function character(
+  random: Random,
+  alphabet: readonly string[],
+  characters: readonly string[],
+): Expr {
+  const leaf = (): Expr => {
+    if (characters.length > 0 && random.chance(0.2))
+      return { kind: "reference", name: random.pick(characters) };
+    if (random.chance(0.5))
+      return { kind: "literal", value: random.pick(alphabet) };
+    return randomRange(random, alphabet);
+  };
+  switch (random.int(0, 5)) {
+    case 0:
+      return { kind: "either", alternatives: [leaf(), leaf()] };
+    case 1:
+      return { kind: "except", excluded: [leaf()] };
+    default:
+      return leaf();
+  }
+}
+
+/**
+ * A character expression written as a `v`-flag class: each literal and range
+ * its own nested class, an `either` or a `union` the union of its members'
+ * classes, and an `except` their negation, `[^[a][b-c]]`, with references
+ * expanded. The JS engine computes every complement, so this shares nothing
+ * with the emitter's merging but the escaper.
+ */
+export function classOf(grammar: Grammar, expr: Expr): string {
+  const lookup = bodies(grammar);
+  const out: string[] = [];
+  const pending: (Expr | string)[] = [expr];
+  for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+    if (typeof item === "string") {
+      out.push(item);
+      continue;
+    }
+    switch (item.kind) {
+      case "literal":
+        out.push(`[${[...item.value].map(point(escapeInside)).join("")}]`);
+        break;
+      case "range":
+        out.push(
+          `[${point(escapeInside)(item.from)}-${point(escapeInside)(item.to)}]`,
+        );
+        break;
+      case "reference": {
+        const body = lookup.get(item.name);
+        if (body === undefined) throw new Error(`no rule ${item.name}`);
+        pending.push(body);
+        break;
+      }
+      case "either":
+      case "union":
+        out.push("[");
+        pending.push("]", ...[...item.alternatives].reverse());
+        break;
+      case "except":
+        out.push("[^");
+        pending.push("]", ...[...item.excluded].reverse());
+        break;
+      default:
+        throw new Error(`a ${item.kind} is not one code point`);
+    }
+  }
+  return out.join("");
 }
 
 /**
@@ -155,6 +250,7 @@ export function sample(
   limit = 16,
 ): string {
   const lookup = bodies(grammar);
+  const classes = new Map<Expr, RegExp>();
   const pending: Expr[] = [{ kind: "reference", name: rule }];
   let text = "";
   for (let expr = pending.pop(); expr !== undefined; expr = pending.pop()) {
@@ -170,6 +266,16 @@ export function sample(
           ? random.pick([from, to])
           : random.int(from, Math.min(to, from + 64));
         text += String.fromCodePoint(point);
+        break;
+      }
+      case "except": {
+        const regex =
+          classes.get(expr) ?? new RegExp(`^${classOf(grammar, expr)}$`, "v");
+        classes.set(expr, regex);
+        const candidates = [...EXCEPTED, ...BASE, ...AWKWARD].filter(
+          (candidate) => regex.test(candidate),
+        );
+        text += candidates.length === 0 ? "a" : random.pick(candidates);
         break;
       }
       case "reference": {
@@ -218,7 +324,9 @@ function sizes(grammar: Grammar): ReadonlyMap<Expr, number> {
           const size =
             expr.kind === "reference"
               ? 1 + (rules.get(expr.name) ?? 0)
-              : own.reduce((total, part) => total + part, 1);
+              : expr.kind === "except"
+                ? 1
+                : own.reduce((total, part) => total + part, 1);
           known.set(expr, size);
           return size;
         },
@@ -243,8 +351,10 @@ export type Spans = readonly (readonly [number, number] | undefined)[];
  *
  * Deliberately independent of the emitter: every subexpression is wrapped in a
  * group, so no precedence reasoning is involved, and there is no class
- * collapsing. Groups open in pre-order, which numbers them the way
- * {@link derived} numbers occurrences.
+ * collapsing. An `except` is one group around its {@link classOf} class, and
+ * what it excludes is not an occurrence, since it matches no input of its own.
+ * Groups open in pre-order, which numbers them the way {@link derived} numbers
+ * occurrences.
  */
 export function capturing(grammar: Grammar, rule: string): RegExp {
   const lookup = bodies(grammar);
@@ -263,6 +373,9 @@ export function capturing(grammar: Grammar, rule: string): RegExp {
         out.push(
           `([${point(escapeInside)(item.from)}-${point(escapeInside)(item.to)}])`,
         );
+        break;
+      case "except":
+        out.push(`(${classOf(grammar, item)})`);
         break;
       case "reference": {
         const body = lookup.get(item.name);
@@ -382,6 +495,7 @@ export function derived(
     switch (expr.kind) {
       case "literal":
       case "range":
+      case "except":
         cursor += String(value).length;
         break;
       case "reference": {
@@ -461,6 +575,8 @@ export function unionTwin(grammar: Grammar, random: Random): Grammar {
                 kind: random.chance(0.5) ? "union" : "either",
                 alternatives: own,
               };
+            case "except":
+              return { kind: "except", excluded: own };
             case "optional":
               return { kind: "optional", body: own[0] ?? expr.body };
             case "repeat":
@@ -535,6 +651,7 @@ export function untagged(
     switch (expr.kind) {
       case "literal":
       case "range":
+      case "except":
         break;
       case "reference": {
         const body = lookup.get(expr.name);

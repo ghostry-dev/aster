@@ -163,27 +163,68 @@ export namespace AsterError {
   }
 
   /**
-   * Thrown by `.define()` when an `either` or a `union` has no alternatives.
-   * The types of `either()` and `union()` require one; this covers untyped
-   * callers and hand-built bodies.
+   * Thrown by `.define()` when an `either` or a `union` has no alternatives, or
+   * an `except` excludes nothing. The types of `either()`, `union()`, and
+   * `except()` require one; this covers untyped callers and hand-built bodies.
+   *
+   * An `except` that excludes nothing would match any code point, but it is
+   * rejected rather than read that way, since an empty list in a hand-built
+   * body is more likely a mistake than a request for any character.
    */
   export class NoAlternativesError extends AsterError {
     constructor(
       /**
-       * The rule whose body holds the empty alternation.
+       * The rule whose body holds the empty alternation or exclusion.
        */
       public readonly rule: string,
       /**
-       * Which combinator has no alternatives.
+       * Which combinator has nothing in it.
        */
-      public readonly combinator: "either" | "union",
+      public readonly combinator: "either" | "union" | "except",
     ) {
       super();
       this.name = "@ghostry/aster:NoAlternativesError";
       this.message =
-        `Rule "${rule}" has a${combinator === "either" ? "n" : ""} `
-        + `${combinator}() with no alternatives, which can never match. Give `
-        + `it at least one alternative.`;
+        combinator === "except"
+          ? `Rule "${rule}" has an except() that excludes nothing. Give it at `
+            + `least one expression to exclude; to match any code point, use `
+            + `range("\\u{0}", "\\u{10FFFF}").`
+          : `Rule "${rule}" has a${combinator === "either" ? "n" : ""} `
+            + `${combinator}() with no alternatives, which can never match. `
+            + `Give it at least one alternative.`;
+    }
+  }
+
+  /**
+   * Thrown by `.define()` when an `except` cannot be read as a negated
+   * character class: an excluded expression can match something other than
+   * exactly one code point, such as a literal of two characters or a sequence,
+   * or the excluded expressions cover every code point, so nothing is left to
+   * match.
+   */
+  export class InvalidExclusionError extends AsterError {
+    constructor(
+      /**
+       * The rule whose body holds the `except`.
+       */
+      public readonly rule: string,
+      /**
+       * `"character"` when an excluded expression is not exactly one code
+       * point, `"everything"` when the exclusions leave no code point to
+       * match.
+       */
+      public readonly reason: "character" | "everything",
+    ) {
+      super();
+      this.name = "@ghostry/aster:InvalidExclusionError";
+      this.message =
+        reason === "character"
+          ? `Rule "${rule}" has an except() that excludes an expression that `
+            + `does not match exactly one code point. Exclude only literals of `
+            + `one code point, ranges, and either(), union(), except(), or rules `
+            + `made of those.`
+          : `Rule "${rule}" has an except() that excludes every code point, so `
+            + `it can never match.`;
     }
   }
 

@@ -2,6 +2,7 @@ import { checkThrough } from "./Check.ts";
 import {
   codePoint,
   codePoints,
+  complement,
   merge,
   type CodePointSet,
 } from "./CodePoints.ts";
@@ -151,6 +152,8 @@ function lower(
       return characterClass([
         [codePoint(expr.from) ?? 0, codePoint(expr.to) ?? 0],
       ]);
+    case "except":
+      return except(own);
     case "reference": {
       const fragment = fragments.get(expr.name) ?? NOTHING;
       return {
@@ -234,6 +237,25 @@ function either(alternatives: readonly Fragment[]): Fragment {
   return characterClass(sets);
 }
 
+/**
+ * The class of every code point none of `excluded` matches. The definition-time
+ * checks guarantee each excluded fragment matches exactly one code point, so
+ * each has a set. The excluded fragments' text is never written: a reference
+ * among them adds no `rule` marker either, since nothing inside the class is a
+ * path the engine can take.
+ */
+function except(excluded: readonly Fragment[]): Fragment {
+  const sets: (readonly [number, number])[] = [];
+  for (const fragment of excluded) {
+    if (fragment.set === undefined)
+      throw new AsterError.InternalError(
+        "an excluded expression matches one code point",
+      );
+    sets.push(...fragment.set);
+  }
+  return characterClass(complement(merge(sets)));
+}
+
 function repeat(
   body: Fragment,
   min: number,
@@ -281,6 +303,11 @@ function group(text: string): string {
  * ranges sorted and merged first so the class is canonical and never writes a
  * character twice in a row (which `v` would read as a reserved double
  * punctuator such as `&&`).
+ *
+ * The class is written negated, `[^…]`, when that is shorter, which it is for a
+ * set that leaves out a few code points, as an `except` does. Which form is
+ * chosen depends only on the set, never on whether it came from an `except`, so
+ * the same set is always written the same way. Every code point is `[^]`.
  */
 function characterClass(ranges: CodePointSet): Fragment {
   const merged = merge(ranges);
@@ -289,10 +316,18 @@ function characterClass(ranges: CodePointSet): Fragment {
   if (merged.length === 1 && only !== undefined && only[0] === only[1]) {
     return { text: escapeOutside(only[0]), level: ATOM, set: merged, node };
   }
-  const members = merged.map(([from, to]) => {
-    if (from === to) return escapeInside(from);
-    if (to === from + 1) return escapeInside(from) + escapeInside(to);
-    return `${escapeInside(from)}-${escapeInside(to)}`;
-  });
-  return { text: `[${members.join("")}]`, level: ATOM, set: merged, node };
+  const positive = `[${members(merged)}]`;
+  const negated = `[^${members(complement(merged))}]`;
+  const text = negated.length < positive.length ? negated : positive;
+  return { text, level: ATOM, set: merged, node };
+}
+
+function members(set: CodePointSet): string {
+  return set
+    .map(([from, to]) => {
+      if (from === to) return escapeInside(from);
+      if (to === from + 1) return escapeInside(from) + escapeInside(to);
+      return `${escapeInside(from)}-${escapeInside(to)}`;
+    })
+    .join("");
 }

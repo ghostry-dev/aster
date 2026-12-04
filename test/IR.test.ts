@@ -1,5 +1,6 @@
 import {
   either,
+  except,
   grammar,
   literal,
   oneOrMore,
@@ -26,6 +27,7 @@ const every = grammar()
       repeat(literal("!"), { min: 2 }),
     ]),
   )
+  .define("other", ({ sign, digit }) => except(sign, digit))
   .compose();
 
 test("a grammar survives a JSON round trip unchanged", () => {
@@ -62,6 +64,7 @@ test("subexpressions lists direct children in order, never a reference target", 
   expect(subexpressions(sequence([a, b, ref]))).toEqual([a, b, ref]);
   expect(subexpressions(either(b, a))).toEqual([b, a]);
   expect(subexpressions(union(b, a))).toEqual([b, a]);
+  expect(subexpressions(except(b, ref))).toEqual([b, ref]);
   expect(subexpressions(optional(a))).toEqual([a]);
   expect(subexpressions(repeat(b, { min: 1, max: 2 }))).toEqual([b]);
 });
@@ -76,5 +79,5 @@ test("rules are in definition order, so references only point backward", () => {
     }
     seen.add(rule.name);
   }
-  expect([...seen]).toEqual(["digit", "sign", "base", "number"]);
+  expect([...seen]).toEqual(["digit", "sign", "base", "number", "other"]);
 });

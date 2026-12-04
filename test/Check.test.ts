@@ -1,6 +1,7 @@
 import {
   AsterError,
   either,
+  except,
   grammar,
   literal,
   oneOrMore,
@@ -219,6 +220,89 @@ describe("repetition bounds", () => {
   });
 });
 
+describe("except", () => {
+  test("accepts anything that matches exactly one code point", () => {
+    const composed = base
+      .define("quote", () => literal('"'))
+      .define("letters", () => union(range("a", "z"), range("A", "Z")))
+      .define("char", ({ quote }) => except(quote, literal("\\")))
+      .define("ranges", ({ digit }) => except(digit, range("a", "f")))
+      .define("alternatives", ({ letters }) =>
+        except(either(letters, literal("_")), union(literal("-"))),
+      )
+      .define("nested", ({ char }) => except(except(char), literal("x")))
+      .define("astral", () => except(literal("😀"), literal("\uD800")))
+      .compose();
+    expect(composed.rules).toHaveLength(9);
+  });
+
+  const characters: readonly (readonly [string, () => Expr])[] = [
+    ["a literal of two code points", () => except(literal("ab"))],
+    ["an empty literal", () => except(literal(""))],
+    ["a sequence", () => except(sequence([literal("a")]))],
+    ["an optional", () => except(optional(literal("a")))],
+    ["a repetition", () => except(repeat(literal("a"), 1))],
+    [
+      "an alternation with a longer alternative",
+      () => except(either(literal("a"), literal("bc"))),
+    ],
+    ["one of several", () => except(literal("a"), literal("bc"))],
+  ];
+
+  test.each(characters)("rejects excluding %s", ({ row: [, body] }) => {
+    const error = attest.throws(AsterError.InvalidExclusionError, () =>
+      base.define("bad", body),
+    );
+    expect(error.name).toBe("@ghostry/aster:InvalidExclusionError");
+    expect(error.rule).toBe("bad");
+    expect(error.reason).toBe("character");
+    expect(error.message).toContain('"bad"');
+  });
+
+  test("rejects excluding a rule that is not one code point", () => {
+    const error = attest.throws(AsterError.InvalidExclusionError, () =>
+      base
+        .define("pair", () => literal("ab"))
+        .define("bad", ({ pair }) => except(pair)),
+    );
+    expect(error.reason).toBe("character");
+  });
+
+  const everything: readonly (readonly [string, () => Expr])[] = [
+    ["every code point", () => except(range("\u{0}", "\u{10FFFF}"))],
+    [
+      "a character and its complement",
+      () => except(except(literal("a")), literal("a")),
+    ],
+    [
+      "two ranges that meet",
+      () => except(range("\u{0}", "a"), range("b", "\u{10FFFF}")),
+    ],
+  ];
+
+  test.each(everything)("rejects excluding %s", ({ row: [, body] }) => {
+    const error = attest.throws(AsterError.InvalidExclusionError, () =>
+      base.define("bad", body),
+    );
+    expect(error.reason).toBe("everything");
+    expect(error.message).toContain("can never match");
+  });
+
+  test("checks what it excludes as any body is checked", () => {
+    const error = attest.throws(AsterError.InvalidRangeError, () =>
+      base.define("bad", () => except(range("z", "a"))),
+    );
+    expect(error.rule).toBe("bad");
+  });
+
+  test("never matches the empty string, so it can be repeated", () => {
+    const composed = base
+      .define("run", () => oneOrMore(except(literal("a"))))
+      .compose();
+    expect(composed.rules).toHaveLength(3);
+  });
+});
+
 describe("bodies assembled by hand", () => {
   test("an either with no alternatives is rejected", () => {
     const error = attest.throws(AsterError.NoAlternativesError, () =>
@@ -229,6 +313,17 @@ describe("bodies assembled by hand", () => {
     expect(error.rule).toBe("bad");
     expect(error.combinator).toBe("either");
     expect(error.message).toContain("an either()");
+  });
+
+  test("an except that excludes nothing is rejected", () => {
+    const error = attest.throws(AsterError.NoAlternativesError, () =>
+      // @ts-expect-error `except()` requires an expression to exclude
+      grammar().define("bad", () => except()),
+    );
+    expect(error.name).toBe("@ghostry/aster:NoAlternativesError");
+    expect(error.rule).toBe("bad");
+    expect(error.combinator).toBe("except");
+    expect(error.message).toContain("excludes nothing");
   });
 
   test("a union with no alternatives is rejected", () => {
@@ -310,6 +405,16 @@ describe("deep nesting", () => {
 
   test("a body nested a hundred thousand levels is checked", () => {
     const body = deep(DEPTH);
+    expect(
+      grammar()
+        .define("deep", () => body)
+        .compose().rules,
+    ).toHaveLength(1);
+  });
+
+  test("an except nested a hundred thousand levels is checked", () => {
+    let body: Expr = literal("a");
+    for (let level = 0; level < DEPTH; level += 1) body = except(body);
     expect(
       grammar()
         .define("deep", () => body)

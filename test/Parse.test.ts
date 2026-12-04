@@ -1,6 +1,7 @@
 import {
   AsterError,
   either,
+  except,
   grammar,
   initialize,
   literal,
@@ -17,6 +18,7 @@ import {
   type ParseResult,
   type RuleNames,
 } from "@ghostry/aster";
+import type { Expr } from "@ghostry/aster/unstable-ir";
 import { attest, describe, expect, test } from "./index.ts";
 import { deep } from "./fixtures/deep.ts";
 import { nearMisses } from "./fixtures/inputs.ts";
@@ -232,6 +234,67 @@ describe("children follow the rule's shape", () => {
         { rule: "face", at: [2, 4], children: "😺" },
       ],
     });
+  });
+});
+
+describe("except", () => {
+  const strings = grammar()
+    .define("quote", () => literal('"'))
+    .define("char", ({ quote }) => except(quote, literal("\\")))
+    .define("escape", () => sequence([literal("\\"), except(literal("\n"))]))
+    .define("string", ({ quote, char, escape }) =>
+      sequence([quote, zeroOrMore(union(char, escape)), quote]),
+    )
+    .compose();
+  const parse = toParser(strings, "string");
+
+  test("gives the matched text, one code point at a time", () => {
+    const node = parsed(parse('"a😀\\"\uD800\u{10FFFF}"'));
+    expect(plain(node)).toEqual({
+      rule: "string",
+      at: [0, 10],
+      children: [
+        { rule: "quote", at: [0, 1], children: '"' },
+        [
+          { rule: "char", at: [1, 2], children: "a" },
+          { rule: "char", at: [2, 4], children: "😀" },
+          { rule: "escape", at: [4, 6], children: ["\\", '"'] },
+          { rule: "char", at: [6, 7], children: "\uD800" },
+          { rule: "char", at: [7, 9], children: "\u{10FFFF}" },
+        ],
+        { rule: "quote", at: [9, 10], children: '"' },
+      ],
+    });
+  });
+
+  test("accepts exactly what the regex accepts", () => {
+    const regex = toRegExp(strings, "string");
+    for (const input of [
+      '""',
+      '"\\n"',
+      '"a\nb"',
+      '"\\\n"',
+      '"\\"',
+      '"a',
+      'a"',
+      '"""',
+      ...nearMisses('"ab\\"c"'),
+    ])
+      expect([input, parse(input).ok]).toEqual([input, regex.test(input)]);
+  });
+
+  test("a hundred thousand nested excepts parse", () => {
+    const DEPTH = 100_000;
+    let body: Expr = literal("a");
+    for (let level = 0; level < DEPTH; level += 1) body = except(body);
+    const deepParse = toParser(
+      grammar()
+        .define("deep", () => body)
+        .compose(),
+      "deep",
+    );
+    expect(parsed(deepParse("a")).children).toBe("a");
+    expect(failedAt(deepParse("b"))).toBe(0);
   });
 });
 

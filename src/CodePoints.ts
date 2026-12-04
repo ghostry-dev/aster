@@ -49,6 +49,25 @@ export function merge(
 }
 
 /**
+ * The largest code point.
+ */
+export const MAX = 0x10ffff;
+
+/**
+ * Every code point not in `set`.
+ */
+export function complement(set: CodePointSet): CodePointSet {
+  const missing: [number, number][] = [];
+  let next = 0;
+  for (const [from, to] of set) {
+    if (from > next) missing.push([next, from - 1]);
+    next = to + 1;
+  }
+  if (next <= MAX) missing.push([next, MAX]);
+  return missing;
+}
+
+/**
  * Whether `point` is in `set`, by binary search.
  */
 export function contains(set: CodePointSet, point: number): boolean {

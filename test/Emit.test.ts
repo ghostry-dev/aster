@@ -1,6 +1,7 @@
 import {
   AsterError,
   either,
+  except,
   grammar,
   initialize,
   literal,
@@ -14,6 +15,7 @@ import {
   type Grammar,
   type RuleNames,
 } from "@ghostry/aster";
+import type { Expr } from "@ghostry/aster/unstable-ir";
 import { attest, describe, expect, test } from "./index.ts";
 import { deep } from "./fixtures/deep.ts";
 import { realistic } from "./stress/Realistic.ts";
@@ -205,6 +207,83 @@ describe("grammars that arrive as data", () => {
       ],
     };
     expect(toPattern(later, "a")).toBe("^a$");
+  });
+});
+
+describe("except", () => {
+  const excepts = grammar()
+    .define("quote", () => literal('"'))
+    .define("char", ({ quote }) => except(quote, literal("\\")))
+    .define("string", ({ quote, char }) =>
+      sequence([quote, zeroOrMore(char), quote]),
+    )
+    .define("letters", () => except(union(range("a", "z"), range("A", "Z"))))
+    .define("twice", () => except(except(range("a", "c"))))
+    .define("any", () => either(except(literal("a")), literal("a")))
+    .define("narrow", () => except(range("\u{80}", "\u{10FFFF}")))
+    .define("allButQuote", () =>
+      either(range("\u{0}", "!"), range("#", "\u{10FFFF}")),
+    )
+    .define("tail", () => except(literal("\u{10FFFF}")))
+    .define("group", () =>
+      oneOrMore(either(except(literal("a")), literal("ab"))),
+    )
+    .compose();
+
+  const cases: readonly (readonly [RuleNames<typeof excepts>, string])[] = [
+    ["char", '^[^"\\\\]$'],
+    ["string", '^"[^"\\\\]*"$'],
+    ["letters", "^[^A-Za-z]$"],
+    /** Written as whichever form is shorter, decided by the set alone. */
+    ["twice", "^[a-c]$"],
+    ["narrow", "^[\\u{0}-\\u{7F}]$"],
+    ["allButQuote", '^[^"]$'],
+    /** Every code point. */
+    ["any", "^[^]$"],
+    ["tail", "^[^\\u{10FFFF}]$"],
+    ["group", "^(?:[^a]|ab)+$"],
+  ];
+
+  test.each(cases)("%s → %s", ({ row: [rule, expected] }) => {
+    expect(toPattern(excepts, rule)).toBe(expected);
+  });
+
+  const members: readonly (readonly [
+    RuleNames<typeof excepts>,
+    readonly string[],
+    readonly string[],
+  ])[] = [
+    [
+      "char",
+      ["a", "😀", "\uD800", "\uDE00", "\n", "\u{0}", "\u{10FFFF}"],
+      ['"', "\\", "", "ab", "😀😀"],
+    ],
+    ["letters", ["0", "_", "é", "😀"], ["a", "Z"]],
+    ["any", ["a", "\uD800", "\u{10FFFF}"], ["", "aa"]],
+    ["tail", ["\u{10FFFE}", "a"], ["\u{10FFFF}"]],
+  ];
+
+  test.each(members)(
+    "%s accepts and rejects the same under v and u",
+    ({ row: [rule, accepted, rejected] }) => {
+      const source = toPattern(excepts, rule);
+      for (const regex of [new RegExp(source, "v"), new RegExp(source, "u")]) {
+        for (const input of accepted)
+          expect([input, regex.test(input)]).toEqual([input, true]);
+        for (const input of rejected)
+          expect([input, regex.test(input)]).toEqual([input, false]);
+      }
+    },
+  );
+
+  test("a hundred thousand nested excepts emit one class", () => {
+    const DEPTH = 100_000;
+    let body: Expr = literal("a");
+    for (let level = 0; level < DEPTH; level += 1) body = except(body);
+    const composed = grammar()
+      .define("deep", () => body)
+      .compose();
+    expect(toPattern(composed, "deep")).toBe("^a$");
   });
 });
 

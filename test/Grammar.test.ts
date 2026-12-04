@@ -1,6 +1,7 @@
 import {
   AsterError,
   either,
+  except,
   grammar,
   literal,
   oneOrMore,
@@ -43,6 +44,7 @@ test("every combinator produces frozen, JSON-serializable data", () => {
       sequence([
         either(a, literal("b")),
         union(a, literal("c")),
+        except(a, range("0", "9")),
         optional(a),
         zeroOrMore(a),
         oneOrMore(range("x", "z")),
@@ -51,15 +53,37 @@ test("every combinator produces frozen, JSON-serializable data", () => {
     .compose();
 
   expect(JSON.parse(JSON.stringify(composed))).toEqual(composed);
+  expectFrozen(composed);
+});
 
-  const stack: unknown[] = [composed];
+test("define freezes a hand-built body, every array included", () => {
+  const a = { kind: "literal", value: "a" } as const;
+  const composed = grammar()
+    .define("hand", () => ({
+      kind: "sequence",
+      items: [
+        { kind: "either", alternatives: [a] },
+        { kind: "union", alternatives: [a] },
+        { kind: "except", excluded: [a] },
+      ],
+    }))
+    .compose();
+
+  expectFrozen(composed);
+});
+
+/**
+ * Walks with a stack, as every walk over a grammar in this repository does.
+ */
+function expectFrozen(root: unknown): void {
+  const stack: unknown[] = [root];
   while (stack.length > 0) {
     const value = stack.pop();
     if (typeof value !== "object" || value === null) continue;
     expect(Object.isFrozen(value)).toBe(true);
     stack.push(...Object.values(value));
   }
-});
+}
 
 test("a builder receives references to exactly the earlier rules", () => {
   const seen: Vocabulary[] = [];

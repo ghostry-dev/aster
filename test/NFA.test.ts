@@ -2,6 +2,7 @@ import { compile, type Program } from "#internal/NFA";
 import {
   AsterError,
   either,
+  except,
   grammar,
   initialize,
   literal,
@@ -13,6 +14,7 @@ import {
   type Grammar,
   type RuleNames,
 } from "@ghostry/aster";
+import type { Expr } from "@ghostry/aster/unstable-ir";
 import { attest, describe, expect, test } from "./index.ts";
 import { backtrack, marks, type Event } from "./fixtures/backtrack.ts";
 import { deep } from "./fixtures/deep.ts";
@@ -237,6 +239,55 @@ function balanced(trace: readonly Event[], length: number): boolean {
   const last = trace[trace.length - 1];
   return open.length === 0 && first?.offset === 0 && last?.offset === length;
 }
+
+describe("except", () => {
+  /**
+   * What it excludes is compiled, read for its code points, and dropped: the
+   * program holds one `char` state for the complement, and nothing from inside
+   * the `except` reaches the trace, not even a rule it references.
+   */
+  test("compiles to one state, leaving no marks from what it excludes", () => {
+    const composed = grammar()
+      .define("quote", () => literal('"'))
+      .define("hex", () => either(range("0", "9"), range("a", "f")))
+      .define("rule", ({ quote, hex }) =>
+        sequence([literal("<"), except(quote, hex), literal(">")]),
+      )
+      .compose();
+    const program = compile(composed, "rule");
+    const chars = program.instructions.flatMap((instruction) =>
+      instruction.op === "char" ? [instruction.set] : [],
+    );
+    expect(chars).toEqual([
+      [[0x3c, 0x3c]],
+      [
+        [0, 0x21],
+        [0x23, 0x2f],
+        [0x3a, 0x60],
+        [0x67, 0x10ffff],
+      ],
+      [[0x3e, 0x3e]],
+    ]);
+    const trace = attest.definitely(backtrack(program, "<z>"), "trace");
+    expect(marks(trace)).toEqual(["+rule", "-rule"]);
+    expect(backtrack(program, "<a>")).toBeUndefined();
+  });
+
+  test("nested a hundred thousand levels deep, compiles to one state", () => {
+    const DEPTH = 100_001;
+    let body: Expr = literal("a");
+    for (let level = 0; level < DEPTH; level += 1) body = except(body);
+    const program = compile(
+      grammar()
+        .define("deep", () => body)
+        .compose(),
+      "deep",
+    );
+    expect(program.instructions).toHaveLength(4);
+    expect(backtrack(program, "b")).toHaveLength(2);
+    expect(backtrack(program, "a")).toBeUndefined();
+  });
+});
 
 describe("grammars that arrive as data", () => {
   test("an unknown rule name throws UnknownRuleError", () => {

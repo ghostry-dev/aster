@@ -1,4 +1,9 @@
-import { codePoint } from "./CodePoints.ts";
+import {
+  codePoint,
+  complement,
+  merge,
+  type CodePointSet,
+} from "./CodePoints.ts";
 import { AsterError } from "./Error.ts";
 import type { Kind } from "./IR/index.ts";
 import type { Expr, RuleDefinition } from "./Types.ts";
@@ -14,31 +19,43 @@ const KINDS: Readonly<Record<Kind, true>> = {
   sequence: true,
   either: true,
   union: true,
+  except: true,
   optional: true,
   repeat: true,
   reference: true,
 };
 
 /**
- * Validate one rule body at definition time and return whether it can match the
- * empty string. `nullable` holds the answer for every rule defined before this
- * one; because a body can only reference earlier rules, that is all the
- * information a reference needs, and the rules are checked in one forward pass
- * with no graph search.
+ * What later checks need to know about an expression: whether it can match the
+ * empty string, and, when it matches exactly one code point, which ones. An
+ * `except` needs the set of each expression it excludes, and an `optional` or a
+ * repetition needs its body's nullability.
+ */
+export interface Summary {
+  readonly nullable: boolean;
+  readonly set: CodePointSet | undefined;
+}
+
+/**
+ * Validate one rule body at definition time and return its {@link Summary}.
+ * `rules` holds the summary of every rule defined before this one; because a
+ * body can only reference earlier rules, that is all the information a
+ * reference needs, and the rules are checked in one forward pass with no graph
+ * search.
  *
  * The body is walked with {@link fold}. A node is validated when first reached,
- * so the walk only ever descends into well-formed nodes; its nullability is
- * computed on the way back up, from its subexpressions' answers.
+ * so the walk only ever descends into well-formed nodes; its summary is
+ * computed on the way back up, from its subexpressions' summaries.
  */
 export function check(
   rule: string,
   body: Expr,
-  nullable: ReadonlyMap<string, boolean>,
-): boolean {
-  return fold<boolean>(
+  rules: ReadonlyMap<string, Summary>,
+): Summary {
+  return fold<Summary>(
     body,
-    (expr) => validate(rule, expr, nullable),
-    (expr, own) => close(rule, expr, own, nullable),
+    (expr) => validate(rule, expr, rules),
+    (expr, own) => close(rule, expr, own, rules),
   );
 }
 
@@ -52,14 +69,14 @@ export function checkThrough(
   rules: readonly RuleDefinition[],
   last: number,
 ): void {
-  const nullable = new Map<string, boolean>();
+  const summaries = new Map<string, Summary>();
   for (let index = 0; index <= last; index += 1) {
     const rule = rules[index];
     if (rule === undefined) return;
-    if (nullable.has(rule.name)) {
+    if (summaries.has(rule.name)) {
       throw new AsterError.DuplicateRuleError(rule.name);
     }
-    nullable.set(rule.name, check(rule.name, rule.body, nullable));
+    summaries.set(rule.name, check(rule.name, rule.body, summaries));
   }
 }
 
@@ -70,7 +87,7 @@ export function checkThrough(
 function validate(
   rule: string,
   expr: Expr,
-  nullable: ReadonlyMap<string, boolean>,
+  rules: ReadonlyMap<string, Summary>,
 ): void {
   const value: unknown = expr;
   if (
@@ -120,8 +137,13 @@ function validate(
         throw new AsterError.NoAlternativesError(rule, expr.kind);
       }
       break;
+    case "except":
+      if (expr.excluded.length === 0) {
+        throw new AsterError.NoAlternativesError(rule, expr.kind);
+      }
+      break;
     case "reference":
-      if (!nullable.has(expr.name)) {
+      if (!rules.has(expr.name)) {
         throw new AsterError.UnknownReferenceError(rule, expr.name);
       }
       break;
@@ -133,35 +155,71 @@ function validate(
 }
 
 /**
- * Whether a node can match the empty string, given the same answer for each of
- * its subexpressions in order. An `optional` or a repetition of a nullable body
- * is rejected here, since this is the first point its body's answer is known.
+ * A node's summary, given its subexpressions' summaries in order. An `optional`
+ * or a repetition of a nullable body, and an `except` of something other than
+ * single code points, are rejected here, since this is the first point the
+ * subexpressions' summaries are known.
  */
 function close(
   rule: string,
   expr: Expr,
-  own: readonly boolean[],
-  nullable: ReadonlyMap<string, boolean>,
-): boolean {
+  own: readonly Summary[],
+  rules: ReadonlyMap<string, Summary>,
+): Summary {
   switch (expr.kind) {
-    case "literal":
-      return expr.value === "";
+    case "literal": {
+      const only = codePoint(expr.value);
+      return {
+        nullable: expr.value === "",
+        set: only === undefined ? undefined : [[only, only]],
+      };
+    }
     case "range":
-      return false;
+      return {
+        nullable: false,
+        set: [[codePoint(expr.from) ?? 0, codePoint(expr.to) ?? 0]],
+      };
     case "reference":
-      return nullable.get(expr.name) === true;
+      return rules.get(expr.name) ?? NEVER;
     case "sequence":
-      return own.every(Boolean);
+      return { nullable: own.every((part) => part.nullable), set: undefined };
     case "either":
     case "union":
-      return own.some(Boolean);
+      return { nullable: own.some((part) => part.nullable), set: union(own) };
+    case "except": {
+      const excluded = union(own);
+      if (excluded === undefined)
+        throw new AsterError.InvalidExclusionError(rule, "character");
+      const set = complement(excluded);
+      if (set.length === 0)
+        throw new AsterError.InvalidExclusionError(rule, "everything");
+      return { nullable: false, set };
+    }
     case "optional":
-      if (own[0] === true)
+      if (own[0]?.nullable === true)
         throw new AsterError.NullableQuantifierError(rule, "optional");
-      return true;
+      return { nullable: true, set: undefined };
     case "repeat":
-      if (own[0] === true)
+      if (own[0]?.nullable === true)
         throw new AsterError.NullableQuantifierError(rule, "repeat");
-      return expr.min === 0;
+      return { nullable: expr.min === 0, set: undefined };
   }
+}
+
+/**
+ * A reference that `validate` already found unknown never reaches `close`.
+ */
+const NEVER: Summary = { nullable: false, set: undefined };
+
+/**
+ * The code points matched by any of `parts`, when each matches exactly one;
+ * otherwise `undefined`.
+ */
+function union(parts: readonly Summary[]): CodePointSet | undefined {
+  const ranges: (readonly [number, number])[] = [];
+  for (const { set } of parts) {
+    if (set === undefined) return undefined;
+    ranges.push(...set);
+  }
+  return merge(ranges);
 }

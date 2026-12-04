@@ -19,16 +19,18 @@ export { grammar } from "./Grammar.ts";
 
 /**
  * The combinators a rule body is built from. Each returns frozen plain data.
- * `literal` and `range` contribute the matched text; `sequence` a tuple;
- * `optional` a value or `undefined`; `zeroOrMore`/`oneOrMore`/`repeat` an array
- * holding every iteration; `either` the index of the alternative that matched
- * beside its value; `union` the same alternation's value alone.
+ * `literal`, `range`, and `except` (a negated class) contribute the matched
+ * text; `sequence` a tuple; `optional` a value or `undefined`;
+ * `zeroOrMore`/`oneOrMore`/`repeat` an array holding every iteration; `either`
+ * the index of the alternative that matched beside its value; `union` the same
+ * alternation's value alone.
  *
  * Predefined ASCII classes, such as `digit` and `hexDigit`, are on the
  * `@ghostry/aster/ascii` subpath.
  */
 export {
   either,
+  except,
   literal,
   oneOrMore,
   optional,
@@ -64,13 +66,13 @@ export { initialize } from "./Initialize.ts";
  * `AsterError` is the base, and `instanceof AsterError` catches everything the
  * library throws. Each subclass's `name` is `"@ghostry/aster:<Class>"`.
  * `.define()` throws `DuplicateRuleError`, `UnknownReferenceError`,
- * `InvalidRangeError`, `InvalidRepetitionError`, `NoAlternativesError`,
- * `NullableQuantifierError`, and `InvalidExpressionError`, each naming the
- * rule. `initialize` throws `InvalidConfigError` for an option it does not
- * accept. `toPattern`/`toRegExp` throw `VulnerablePatternError` for a pattern
- * slower than `allowedComplexity`. `toPattern`/`toRegExp`/`toParser`/`analyze`
- * throw `UnknownRuleError`, plus any of those for a grammar that arrived as
- * data.
+ * `InvalidRangeError`, `InvalidRepetitionError`, `InvalidExclusionError`,
+ * `NoAlternativesError`, `NullableQuantifierError`, and
+ * `InvalidExpressionError`, each naming the rule. `initialize` throws
+ * `InvalidConfigError` for an option it does not accept. `toPattern`/`toRegExp`
+ * throw `VulnerablePatternError` for a pattern slower than `allowedComplexity`.
+ * `toPattern`/`toRegExp`/`toParser`/`analyze` throw `UnknownRuleError`, plus
+ * any of those for a grammar that arrived as data.
  */
 export { AsterError } from "./Error.ts";
 
@@ -98,6 +100,7 @@ export type {
   Children,
   Config,
   Either,
+  Except,
   Expectation,
   Expr,
   Grammar,

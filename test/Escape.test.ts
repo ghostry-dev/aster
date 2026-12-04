@@ -1,4 +1,11 @@
-import { either, grammar, initialize, literal, range } from "@ghostry/aster";
+import {
+  either,
+  except,
+  grammar,
+  initialize,
+  literal,
+  range,
+} from "@ghostry/aster";
 import { attest, describe, expect, test } from "./index.ts";
 
 const { toPattern } = initialize();
@@ -13,8 +20,8 @@ const FLAGS = ["v", "u"] as const;
 
 /**
  * Every ASCII code point, plus the non-ASCII ones the escaper treats specially:
- * C1 controls, U+2028/U+2029, U+FEFF, lone surrogates, the last BMP code point,
- * and astral code points.
+ * C1 controls, U+2028/U+2029, U+FEFF, lone surrogates, noncharacters (the last
+ * BMP code point and the last code point among them), and astral code points.
  */
 const POINTS = [
   ...Array.from({ length: 0x80 }, (_, point) => point),
@@ -25,12 +32,16 @@ const POINTS = [
   0x2028,
   0x2029,
   0xfeff,
+  0xfdd0,
+  0xfdef,
+  0xfffe,
   0xd800,
   0xdbff,
   0xdc00,
   0xdfff,
   0xffff,
   0x1f600,
+  0x1fffe,
   0x10ffff,
 ];
 
@@ -88,6 +99,8 @@ describe("inside a class", () => {
         const composed = grammar()
           .define("pair", () => either(literal(a), literal(b)))
           .define("span", () => range(a, b))
+          .define("notPair", () => except(literal(a), literal(b)))
+          .define("notSpan", () => except(range(a, b)))
           .compose();
 
         for (const regex of compileAll(toPattern(composed, "pair"))) {
@@ -109,6 +122,16 @@ describe("inside a class", () => {
           expect(regex.test(middle)).toBe(true);
           expect(regex.test(OUTSIDER)).toBe(false);
         }
+        for (const rule of ["notPair", "notSpan"] as const)
+          for (const regex of compileAll(toPattern(composed, rule))) {
+            expect([low, high, regex.test(a), regex.test(b)]).toEqual([
+              low,
+              high,
+              false,
+              false,
+            ]);
+            expect(regex.test(OUTSIDER)).toBe(true);
+          }
       }
     }
   });
@@ -128,6 +151,20 @@ describe("inside a class", () => {
     for (const regex of compileAll(toPattern(composed, "all"))) {
       for (const text of texts) expect(regex.test(text)).toBe(true);
       expect(regex.test(OUTSIDER)).toBe(false);
+    }
+  });
+
+  test("a negated class of every special code point matches none of them", () => {
+    const texts = POINTS.map((point) => String.fromCodePoint(point));
+    const [first, ...rest] = texts.map((text) => literal(text));
+    const composed = grammar()
+      .define("none", () =>
+        except(attest.definitely(first, "first exclusion"), ...rest),
+      )
+      .compose();
+    for (const regex of compileAll(toPattern(composed, "none"))) {
+      for (const text of texts) expect(regex.test(text)).toBe(false);
+      expect(regex.test(OUTSIDER)).toBe(true);
     }
   });
 });

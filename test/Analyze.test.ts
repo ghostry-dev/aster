@@ -1,6 +1,7 @@
 import {
   AsterError,
   either,
+  except,
   grammar,
   initialize,
   literal,
@@ -95,6 +96,35 @@ const shapes = grammar()
     ),
   )
   /**
+   * A quoted string whose escapes are `\\` and any character. Excluding the
+   * backslash from the plain characters keeps the two alternatives apart;
+   * without it, `\\x` is both one escape and two plain characters.
+   */
+  .define("strict", () =>
+    sequence([
+      literal('"'),
+      zeroOrMore(
+        either(
+          except(literal('"'), literal("\\")),
+          sequence([literal("\\"), except(literal("\n"))]),
+        ),
+      ),
+      literal('"'),
+    ]),
+  )
+  .define("loose", () =>
+    sequence([
+      literal('"'),
+      zeroOrMore(
+        either(
+          except(literal('"')),
+          sequence([literal("\\"), except(literal("\n"))]),
+        ),
+      ),
+      literal('"'),
+    ]),
+  )
+  /**
    * Accepts every code point, so no single character makes it fail: the
    * attack's suffix has to come from the look-ahead.
    */
@@ -144,6 +174,9 @@ describe("verdicts", () => {
     ["prefixed", "exponential", 0, "prefixed"],
     ["guarded", "exponential", 0, "guarded"],
     ["anything", "exponential", 0, "anything"],
+    /** An except is the class the engine runs, overlaps included. */
+    ["strict", "linear", 0, ""],
+    ["loose", "exponential", 0, "loose"],
   ];
 
   test.each(cases)("%s is %s", ({ row: [rule, complexity, degree, where] }) => {

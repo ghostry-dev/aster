@@ -1,4 +1,4 @@
-import { check } from "./Check.ts";
+import { check, type Summary } from "./Check.ts";
 import { AsterError } from "./Error.ts";
 import type {
   Expr,
@@ -22,27 +22,28 @@ export function grammar(): GrammarBuilder {
 }
 
 /**
- * `nullable` maps every rule defined so far to whether it can match the empty
- * string. It is what `check` needs to resolve a reference, and it is carried
+ * `summaries` maps every rule defined so far to its {@link Summary}: whether it
+ * can match the empty string, and which code points when it matches exactly
+ * one. It is what `check` needs to resolve a reference, and it is carried
  * forward rather than recomputed because each rule only references earlier
  * ones: definition order is already the order to analyze in.
  */
 function builder<$Rules extends RuleDefinition>(
   rules: readonly RuleDefinition[],
-  nullable: ReadonlyMap<string, boolean>,
+  summaries: ReadonlyMap<string, Summary>,
 ): GrammarBuilder<$Rules> {
   return {
     define(name, build) {
-      if (nullable.has(name)) throw new AsterError.DuplicateRuleError(name);
+      if (summaries.has(name)) throw new AsterError.DuplicateRuleError(name);
       const body: Expr = build(references(rules) as Vocabulary<$Rules>);
-      const isNullable = check(name, body, nullable);
+      const summary = check(name, body, summaries);
       const definition: RuleDefinition = Object.freeze({
         name,
         body: freeze(body),
       });
       return builder(
         [...rules, definition],
-        new Map(nullable).set(name, isNullable),
+        new Map(summaries).set(name, summary),
       );
     },
     compose() {
@@ -82,7 +83,9 @@ function freeze(body: Expr): Expr {
     () => {},
     (expr) => {
       if (expr.kind === "sequence") Object.freeze(expr.items);
-      if (expr.kind === "either") Object.freeze(expr.alternatives);
+      if (expr.kind === "either" || expr.kind === "union")
+        Object.freeze(expr.alternatives);
+      if (expr.kind === "except") Object.freeze(expr.excluded);
       return Object.freeze(expr);
     },
   );

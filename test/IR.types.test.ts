@@ -24,6 +24,7 @@ export type KindAssertions = [
       Kind,
       | "literal"
       | "range"
+      | "except"
       | "sequence"
       | "either"
       | "union"
@@ -44,6 +45,8 @@ export function describe(expr: Expr): string {
       return expr.value;
     case "range":
       return `${expr.from}-${expr.to}`;
+    case "except":
+      return `except ${expr.excluded.length}`;
     case "sequence":
       return `sequence of ${expr.items.length}`;
     case "either":

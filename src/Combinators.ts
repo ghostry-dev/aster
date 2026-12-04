@@ -8,6 +8,7 @@
 
 import type {
   Either,
+  Except,
   Expr,
   Literal,
   Optional,
@@ -31,6 +32,19 @@ export function literal<const $Value extends string>(
  */
 export function range(from: string, to: string): Range {
   return Object.freeze({ kind: "range", from, to });
+}
+
+/**
+ * Match one code point that none of `excluded` matches, as a negated character
+ * class does: `except(literal('"'), literal("\\"))` is `[^"\\]`. Each excluded
+ * expression must match exactly one code point, which is checked when the rule
+ * is defined, so the error names the rule.
+ */
+export function except(...excluded: readonly [Expr, ...Expr[]]): Except {
+  return Object.freeze({
+    kind: "except",
+    excluded: Object.freeze(excluded.slice()),
+  });
 }
 
 /**

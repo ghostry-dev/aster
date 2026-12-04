@@ -1,5 +1,6 @@
 import {
   either,
+  except,
   grammar,
   initialize,
   literal,
@@ -99,6 +100,43 @@ describe("what was expected", () => {
     expect(failure.message).toBe('Expected [-a-cx-z] at 1:1, found "?".');
   });
 
+  test("an except reads as what it leaves out", () => {
+    const composed = grammar()
+      .define("rule", () =>
+        sequence([
+          literal("<"),
+          except(literal(">"), literal("\\")),
+          literal(">"),
+        ]),
+      )
+      .compose();
+    const failure = rejected(toParser(composed, "rule")("<>"));
+    expect(failure.expected).toEqual([
+      characters(["\u{0}", "="], ["?", "["], ["]", "\u{10FFFF}"]),
+    ]);
+    expect(failure.message).toBe('Expected [^>\\\\] at 1:2, found ">".');
+  });
+
+  test("a class that is shorter written out stays written out", () => {
+    const composed = grammar()
+      .define("rule", () => except(range("\u{80}", "\u{10FFFF}")))
+      .compose();
+    expect(rejected(toParser(composed, "rule")("é")).message).toBe(
+      'Expected [\\u0000-\\u007f] at 1:1, found "é".',
+    );
+  });
+
+  test("characters that cover every code point are any character", () => {
+    const composed = grammar()
+      .define("rule", () =>
+        sequence([zeroOrMore(except(literal('"'))), literal('"')]),
+      )
+      .compose();
+    expect(rejected(toParser(composed, "rule")("ab")).message).toBe(
+      "Expected any character at 1:3, found end of input.",
+    );
+  });
+
   test("end of input sits beside what could have continued", () => {
     const composed = grammar()
       .define("digit", () => range("0", "9"))
@@ -156,5 +194,14 @@ describe("where it failed", () => {
   test("control characters are escaped in messages", () => {
     const failure = rejected(parse("2026\t"));
     expect(failure.message).toBe('Expected "-" at 1:5, found "\\t".');
+  });
+
+  test("invisible characters JSON leaves alone are escaped as JSON would", () => {
+    expect(rejected(parse("2026\u{7F}")).message).toBe(
+      'Expected "-" at 1:5, found "\\u007f".',
+    );
+    expect(rejected(parse("2026\u{10FFFF}")).message).toBe(
+      'Expected "-" at 1:5, found "\\udbff\\udfff".',
+    );
   });
 });

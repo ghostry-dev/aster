@@ -1,5 +1,6 @@
 import {
   either,
+  except,
   grammar,
   initialize,
   literal,
@@ -214,6 +215,35 @@ export type UnionAssertions = [
   Expect<Equal<AstOf<Unions, "hexes">["children"], readonly string[]>>,
 ];
 
+const excepts = grammar()
+  .define("quote", () => literal('"'))
+  .define("char", ({ quote }) => except(quote, literal("\\")))
+  .define("chars", ({ char }) => oneOrMore(char))
+  .define("inline", () => sequence([literal("<"), except(literal(">"))]))
+  .define("untagged", () => union(except(literal("a")), literal("a")))
+  .define("tagged", () => either(except(literal("a")), literal("a")))
+  .compose();
+
+type Excepts = typeof excepts;
+
+export type ExceptAssertions = [
+  /** an except → the matched text, whatever it excludes. */
+  Expect<Equal<AstOf<Excepts, "char">["children"], string>>,
+  Expect<
+    Equal<AstOf<Excepts, "chars">["children"], readonly Node<"char", string>[]>
+  >,
+  Expect<Equal<AstOf<Excepts, "inline">["children"], readonly ["<", string]>>,
+  /** in a union, its text absorbs a literal beside it. */
+  Expect<Equal<AstOf<Excepts, "untagged">["children"], string>>,
+  Expect<
+    Equal<
+      AstOf<Excepts, "tagged">["children"],
+      | { readonly alternative: 0; readonly value: string }
+      | { readonly alternative: 1; readonly value: "a" }
+    >
+  >,
+];
+
 /**
  * Each case here must fail to compile. They sit in a function that never runs,
  * because `bun test` executes this file too and the duplicate would throw.
@@ -238,6 +268,9 @@ export function rejected(wide: string): void {
 
   // @ts-expect-error a union needs at least one alternative
   void union();
+
+  // @ts-expect-error an except needs at least one expression to exclude
+  void except();
 
   // @ts-expect-error a count is a number, not a string
   void repeat(literal("a"), "4");

@@ -27,6 +27,22 @@ export interface Range {
 }
 
 /**
+ * One code point that none of the `excluded` expressions matches, as a negated
+ * character class does. Each excluded expression must match exactly one code
+ * point: a literal of one code point, a range, an `either` or a `union` of
+ * those, a reference to a rule that is one, or another `except`. Its children
+ * are the matched text, as a range's are.
+ *
+ * The excluded expressions are its subexpressions, so a walker reaches them,
+ * but they never match input of their own: a consumer computing what an
+ * `except` matches reads them as the set it leaves out.
+ */
+export interface Except {
+  readonly kind: "except";
+  readonly excluded: readonly Expr[];
+}
+
+/**
  * Each item in order. Its children are a tuple with one entry per item.
  */
 export interface Sequence<$Items extends readonly Expr[] = readonly Expr[]> {
@@ -115,6 +131,7 @@ export interface RuleRef<$Name extends string = string> {
 export type Expr =
   | Literal
   | Range
+  | Except
   | Sequence
   | Either
   | Union
@@ -271,7 +288,7 @@ export type Children<
     ? Node<$Name, Children<BodyOf<$Rules, $Name>, $Rules>>
     : $Expr extends Literal<infer $Value>
       ? $Value
-      : $Expr extends Range
+      : $Expr extends Range | Except
         ? string
         : $Expr extends Sequence<infer $Items>
           ? { readonly [I in keyof $Items]: Children<$Items[I], $Rules> }
