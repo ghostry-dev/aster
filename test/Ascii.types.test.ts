@@ -26,6 +26,11 @@ const lexicon = grammar()
   .define("gap", () => zeroOrMore(ascii.whitespace))
   .define("line", () => sequence([literal("x"), ascii.newline]))
   .define("indent", () => ascii.blank)
+  .define("urn", () => ascii.caseless("urn:"))
+  .define("runs", () => ascii.caseless("a😀--b"))
+  .define("kelvin", () => ascii.caseless("\u212A"))
+  .define("nothing", () => ascii.caseless(""))
+  .define("wide", () => ascii.caseless(String(Date.now())))
   .compose();
 
 type Lexicon = typeof lexicon;
@@ -55,4 +60,27 @@ export type AsciiAssertions = [
     >
   >,
   Expect<Equal<AstOf<Lexicon, "indent">["children"], "\t" | " ">>,
+];
+
+/**
+ * `caseless` contributes one entry per letter, holding the case that matched,
+ * and one per run of other characters. An astral character stays in its run,
+ * which TypeScript 5 and 7 split differently.
+ */
+export type CaselessAssertions = [
+  Expect<
+    Equal<
+      AstOf<Lexicon, "urn">["children"],
+      readonly ["U" | "u", "R" | "r", "N" | "n", ":"]
+    >
+  >,
+  Expect<
+    Equal<
+      AstOf<Lexicon, "runs">["children"],
+      readonly ["A" | "a", "😀--", "B" | "b"]
+    >
+  >,
+  Expect<Equal<AstOf<Lexicon, "kelvin">["children"], readonly ["\u212A"]>>,
+  Expect<Equal<AstOf<Lexicon, "nothing">["children"], readonly []>>,
+  Expect<Equal<AstOf<Lexicon, "wide">["children"], readonly string[]>>,
 ];

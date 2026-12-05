@@ -31,7 +31,7 @@ function alone(expr: Expr) {
  * itself.
  */
 const classes: readonly (readonly [
-  Exclude<Name, "newline">,
+  Exclude<Name, "newline" | "caseless">,
   RegExp,
   string,
 ])[] = [
@@ -73,7 +73,7 @@ const inputs: readonly string[] = [
 
 test("every export is checked here", () => {
   expect(Object.keys(ascii).sort()).toEqual(
-    [...classes.map(([name]) => name), "newline"].sort(),
+    [...classes.map(([name]) => name), "newline", "caseless"].sort(),
   );
 });
 
@@ -212,6 +212,106 @@ describe("in a grammar", () => {
     expect(analyze(composed, "identifier", { anchored: false })).toEqual({
       complexity: "linear",
     });
+  });
+});
+
+describe("caseless", () => {
+  test("a letter is a union of both cases, other characters runs of literals", () => {
+    expect(ascii.caseless("urn:uuid:")).toStrictEqual(
+      sequence([
+        union(literal("U"), literal("u")),
+        union(literal("R"), literal("r")),
+        union(literal("N"), literal("n")),
+        literal(":"),
+        union(literal("U"), literal("u")),
+        union(literal("U"), literal("u")),
+        union(literal("I"), literal("i")),
+        union(literal("D"), literal("d")),
+        literal(":"),
+      ]),
+    );
+    expect(ascii.caseless("A--b😀")).toStrictEqual(
+      sequence([
+        union(literal("A"), literal("a")),
+        literal("--"),
+        union(literal("B"), literal("b")),
+        literal("😀"),
+      ]),
+    );
+    expect(ascii.caseless("")).toStrictEqual(sequence([]));
+  });
+
+  test("its pattern is one class per letter", () => {
+    const composed = alone(ascii.caseless("urn:uuid:"));
+    expect(toPattern(composed, "class")).toBe(
+      "^[Uu][Rr][Nn]:[Uu][Uu][Ii][Dd]:$",
+    );
+    expect(analyze(composed, "class")).toEqual({ complexity: "linear" });
+  });
+
+  test("only ASCII letters fold, unlike the i flag under u", () => {
+    const composed = alone(ascii.caseless("kiss-é"));
+    const regex = toRegExp(composed, "class");
+    const unicode = new RegExp(toPattern(composed, "class"), "u");
+    const parse = toParser(composed, "class");
+    const accepted = ["kiss-é", "KISS-é", "kIsS-é", "Kiss-é"];
+    const rejected = [
+      "\u212Aiss-é",
+      "ki\u017Fs-é",
+      "kiss-É",
+      "kiss_é",
+      "kis-é",
+      "",
+    ];
+    for (const input of accepted) {
+      expect([input, regex.test(input)]).toEqual([input, true]);
+      expect([input, unicode.test(input)]).toEqual([input, true]);
+      const result = parse(input);
+      expect(result.ok && result.node.text).toBe(input);
+    }
+    for (const input of rejected) {
+      expect([input, regex.test(input)]).toEqual([input, false]);
+      expect([input, unicode.test(input)]).toEqual([input, false]);
+      expect([input, parse(input).ok]).toEqual([input, false]);
+    }
+    expect(/^kiss-é$/iu.test("\u212Ai\u017Fs-é")).toBe(true);
+  });
+
+  test("each letter contributes the case that matched", () => {
+    const result = toParser(
+      alone(ascii.caseless("urn:uuid:")),
+      "class",
+    )("URN:Uuid:");
+    expect(result.ok && result.node.children).toEqual([
+      "U",
+      "R",
+      "N",
+      ":",
+      "U",
+      "u",
+      "i",
+      "d",
+      ":",
+    ]);
+  });
+
+  test("a failure expects both cases", () => {
+    const parse = toParser(alone(ascii.caseless("urn:uuid:")), "class");
+    const letter = parse("urx:uuid:");
+    expect(letter.ok || letter.message).toBe(
+      'Expected [Nn] at 1:3, found "x".',
+    );
+    const other = parse("urn;uuid:");
+    expect(other.ok || other.message).toBe('Expected ":" at 1:4, found ";".');
+  });
+
+  test("what it returns is frozen all the way down", () => {
+    const stack: unknown[] = [ascii.caseless("urn:uuid:")];
+    for (let value = stack.pop(); value !== undefined; value = stack.pop()) {
+      if (typeof value !== "object" || value === null) continue;
+      expect(Object.isFrozen(value)).toBe(true);
+      stack.push(...Object.values(value));
+    }
   });
 });
 
