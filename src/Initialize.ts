@@ -83,7 +83,9 @@ export function initialize(config: Config = {}): Initialized {
     toRegExp(grammar, rule, options) {
       return new RegExp(instance.toPattern(grammar, rule, options), "v");
     },
-    toParser,
+    toParser(grammar, rule, options = {}) {
+      return toParser(grammar, rule, anchors(options.anchored));
+    },
     analyze(grammar, rule, options = {}) {
       const ends = anchors(options.anchored);
       return analysisOf(grammar, rule, emit(grammar, rule), ends);

@@ -76,7 +76,7 @@ if (!failed.ok) {
 }
 ```
 
-The parser accepts exactly the strings the regex accepts, and where an input could be read more than one way, it returns the reading the regex would pick. Every loop iteration is kept, unlike a regex capture inside a loop. See the [docs site](https://docs.ghostry.dev/aster) for the full guide.
+The parser accepts exactly the strings the regex accepts, and where an input could be read more than one way, it returns the reading the regex would pick. Both take the same `anchored` option, so a parser can also find a match at the start or end of a longer string, or anywhere in it, still in linear time. Every loop iteration is kept, unlike a regex capture inside a loop. See the [docs site](https://docs.ghostry.dev/aster) for the full guide.
 
 ## A grammar you can read
 

@@ -54,12 +54,12 @@ export {
  *
  * Patterns are pinned to both ends of the input unless `anchored` is `"start"`,
  * `"end"`, or `false`, written for the `v` flag and valid with the same meaning
- * under `u` (so they serve as a JSON Schema `pattern`), and capture-free. The
- * parser accepts exactly the strings the anchored regex accepts, returns the
- * derivation JS regex backtracking would pick as a typed {@link Node} tree with
- * spans, and returns a {@link ParseFailure} for an input that does not match:
- * the furthest offset any derivation reached, what was expected there, and a
- * message with its line and column.
+ * under `u` (so they serve as a JSON Schema `pattern`), and capture-free. A
+ * parser takes the same `anchored` and accepts exactly the strings the regex
+ * pinned the same way accepts. It returns the match and the derivation JS regex
+ * backtracking would pick as a typed {@link Node} tree with spans, and returns a
+ * {@link ParseFailure} for an input that does not match: where the nearest miss
+ * stopped, what was expected there, and a message with its line and column.
  */
 export { initialize } from "./Initialize.ts";
 
@@ -72,9 +72,10 @@ export { initialize } from "./Initialize.ts";
  * `InvalidExpressionError`, each naming the rule. `initialize` throws
  * `InvalidConfigError` for an option it does not accept. `toPattern`/`toRegExp`
  * throw `VulnerablePatternError` for a pattern slower than `allowedComplexity`,
- * and they and `analyze` throw `InvalidOptionError` for an `anchored` they do
- * not accept. `toPattern`/`toRegExp`/`toParser`/`analyze` throw
- * `UnknownRuleError`, plus any of those for a grammar that arrived as data.
+ * and they, `toParser`, and `analyze` throw `InvalidOptionError` for an
+ * `anchored` they do not accept. `toPattern`/`toRegExp`/`toParser`/`analyze`
+ * throw `UnknownRuleError`, plus any of those for a grammar that arrived as
+ * data.
  */
 export { AsterError } from "./Error.ts";
 
@@ -115,6 +116,7 @@ export type {
   Parser,
   ParseResult,
   ParseSuccess,
+  ParserOptions,
   PatternOptions,
   Position,
   Range,

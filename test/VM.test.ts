@@ -1,3 +1,4 @@
+import type { Anchors } from "#internal/Emit";
 import { compile, type Program } from "#internal/NFA";
 import { load, run, type Machine } from "#internal/VM";
 import {
@@ -16,12 +17,17 @@ import {
 } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
 import { describe, expect, test } from "./index.ts";
-import { backtrack, furthest } from "./fixtures/backtrack.ts";
+import {
+  ANCHORINGS,
+  WHOLE,
+  backtrack,
+  furthest,
+} from "./fixtures/backtrack.ts";
 import { deep } from "./fixtures/deep.ts";
 import { nearMisses, strings } from "./fixtures/inputs.ts";
 import { realistic } from "./stress/Realistic.ts";
 
-const { toRegExp } = initialize();
+const { toRegExp } = initialize({ allowedComplexity: "exponential" });
 
 type Realistic = RuleNames<typeof realistic>;
 
@@ -42,8 +48,8 @@ function machineOf(program: Program): Machine {
 /**
  * The VM's answer in the oracle's shape: the winning events, or `undefined`.
  */
-function events(program: Program, input: string) {
-  const result = run(machineOf(program), input);
+function events(program: Program, input: string, anchors = WHOLE) {
+  const result = run(machineOf(program), input, anchors);
   return result.ok ? result.events : undefined;
 }
 
@@ -116,13 +122,70 @@ describe("the VM picks the derivation backtracking picks", () => {
       ]);
     }
   });
+
+  /**
+   * The other anchorings, with a `c` no grammar matches, so there is input
+   * before and after every match. With the start unpinned the VM runs every
+   * attempt at once, and with the end unpinned it stops at the first match the
+   * oracle's depth-first search reaches.
+   */
+  const pinned = ambiguous.flatMap(([name, body]) =>
+    ANCHORINGS.slice(1).map(
+      ([anchoring, anchors]) => [name, anchoring, body, anchors] as const,
+    ),
+  );
+
+  test.each(pinned)(
+    "%s, %s, on every string over a, b, and c up to length 6",
+    ({ row: [, , body, anchors] }) => {
+      const composed: Grammar = { rules: [{ name: "rule", body }] };
+      const program = compile(composed, "rule");
+      for (const input of strings(["a", "b", "c"], 6)) {
+        expect([input, events(program, input, anchors)]).toEqual([
+          input,
+          backtrack(program, input, anchors),
+        ]);
+        expect([input, failure(program, input, anchors)]).toEqual([
+          input,
+          furthest(program, input, anchors),
+        ]);
+      }
+    },
+  );
+
+  test("a search finds the earliest match, then the one preferred there", () => {
+    const composed: Grammar = {
+      rules: [
+        {
+          name: "rule",
+          body: either(literal("a"), literal("ab"), literal("b")),
+        },
+      ],
+    };
+    const machine = machineOf(compile(composed, "rule"));
+    expect(run(machine, "xabx", { start: false, end: false })).toMatchObject({
+      ok: true,
+      start: 1,
+      end: 2,
+    });
+    expect(run(machine, "xab", { start: false, end: true })).toMatchObject({
+      ok: true,
+      start: 1,
+      end: 3,
+    });
+    expect(run(machine, "abx", { start: true, end: false })).toMatchObject({
+      ok: true,
+      start: 0,
+      end: 1,
+    });
+  });
 });
 
 /**
  * The VM's failure in the oracle's shape, or `undefined` if it accepted.
  */
-function failure(program: Program, input: string) {
-  const result = run(machineOf(program), input);
+function failure(program: Program, input: string, anchors = WHOLE) {
+  const result = run(machineOf(program), input, anchors);
   return result.ok
     ? undefined
     : { offset: result.offset, expected: result.expected };
@@ -135,27 +198,30 @@ function failure(program: Program, input: string) {
  * derivation reached, and expects there what the surviving threads expected.
  */
 describe("failures match the oracle", () => {
-  test("with named rules, on every string up to length 6", () => {
-    const composed = grammar()
-      .define("a", () => literal("a"))
-      .define("b", () => literal("b"))
-      .define("pair", ({ a, b }) => sequence([a, b]))
-      .define("rule", ({ a, b, pair }) =>
-        sequence([
-          zeroOrMore(either(a, pair, b)),
-          optional(pair),
-          literal("c"),
-          either(b, sequence([a, a]), literal("")),
-        ]),
-      )
-      .compose();
-    const program = compile(composed, "rule");
-    for (const input of strings(["a", "b", "c"], 6))
-      expect([input, failure(program, input)]).toEqual([
-        input,
-        furthest(program, input),
-      ]);
-  });
+  test.each(ANCHORINGS)(
+    "with named rules, %s, on every string up to length 6",
+    ({ row: [, anchors] }) => {
+      const composed = grammar()
+        .define("a", () => literal("a"))
+        .define("b", () => literal("b"))
+        .define("pair", ({ a, b }) => sequence([a, b]))
+        .define("rule", ({ a, b, pair }) =>
+          sequence([
+            zeroOrMore(either(a, pair, b)),
+            optional(pair),
+            literal("c"),
+            either(b, sequence([a, a]), literal("")),
+          ]),
+        )
+        .compose();
+      const program = compile(composed, "rule");
+      for (const input of strings(["a", "b", "c"], 6))
+        expect([input, failure(program, input, anchors)]).toEqual([
+          input,
+          furthest(program, input, anchors),
+        ]);
+    },
+  );
 
   const accepted: readonly (readonly [Realistic, string])[] = [
     ["timestamp", "2026-11-15T09:30:00.123+05:30"],
@@ -165,37 +231,45 @@ describe("failures match the oracle", () => {
   ];
 
   test.each(accepted)(
-    "%s, on the near misses of %p",
+    "%s, on the near misses of %p, in every anchoring",
     ({ row: [rule, input] }) => {
       const program = compile(realistic, rule);
-      for (const candidate of nearMisses(input))
-        expect([candidate, failure(program, candidate)]).toEqual([
-          candidate,
-          furthest(program, candidate),
-        ]);
+      for (const [, anchors] of ANCHORINGS)
+        for (const candidate of nearMisses(input))
+          expect([candidate, failure(program, candidate, anchors)]).toEqual([
+            candidate,
+            furthest(program, candidate, anchors),
+          ]);
     },
   );
 });
 
 describe("membership agrees with the emitted regex", () => {
-  test("on every short string over a grammar's alphabet", () => {
-    const composed = grammar()
-      .define("digit", () => range("0", "2"))
-      .define("number", ({ digit }) =>
-        sequence([optional(literal("-")), oneOrMore(digit)]),
-      )
-      .define("list", ({ number }) =>
-        sequence([number, zeroOrMore(sequence([literal(","), number]))]),
-      )
-      .compose();
-    const program = compile(composed, "list");
-    const regex = toRegExp(composed, "list");
-    for (const input of strings(["0", "1", "-", ","], 6))
-      expect([input, run(machineOf(program), input).ok]).toEqual([
-        input,
-        regex.test(input),
-      ]);
-  });
+  test.each([true, "start", "end", false] as const)(
+    "anchored: %p, on every short string over a grammar's alphabet",
+    ({ row: anchored }) => {
+      const composed = grammar()
+        .define("digit", () => range("0", "2"))
+        .define("number", ({ digit }) =>
+          sequence([optional(literal("-")), oneOrMore(digit)]),
+        )
+        .define("list", ({ number }) =>
+          sequence([number, zeroOrMore(sequence([literal(","), number]))]),
+        )
+        .compose();
+      const program = compile(composed, "list");
+      const regex = toRegExp(composed, "list", { anchored });
+      const anchors: Anchors = {
+        start: anchored === true || anchored === "start",
+        end: anchored === true || anchored === "end",
+      };
+      for (const input of strings(["0", "1", "-", ","], 6))
+        expect([input, run(machineOf(program), input, anchors).ok]).toEqual([
+          input,
+          regex.test(input),
+        ]);
+    },
+  );
 });
 
 describe("failure offsets", () => {
@@ -219,7 +293,10 @@ describe("failure offsets", () => {
   ];
 
   test.each(cases)("%p fails at %d", ({ row: [input, offset] }) => {
-    expect(run(machineOf(program), input)).toMatchObject({ ok: false, offset });
+    expect(run(machineOf(program), input, WHOLE)).toMatchObject({
+      ok: false,
+      offset,
+    });
   });
 });
 
@@ -238,7 +315,7 @@ describe("code points", () => {
   });
 
   test("a lone surrogate is one code point, outside an astral range", () => {
-    expect(run(machineOf(program), "😀\uD83D")).toMatchObject({
+    expect(run(machineOf(program), "😀\uD83D", WHOLE)).toMatchObject({
       ok: false,
       offset: 2,
     });
@@ -261,11 +338,11 @@ describe("linear time", () => {
       .compose();
     const program = compile(composed, "rule");
     const input = "a".repeat(20_000);
-    expect(run(machineOf(program), input)).toMatchObject({
+    expect(run(machineOf(program), input, WHOLE)).toMatchObject({
       ok: false,
       offset: input.length,
     });
-    expect(run(machineOf(program), `${input}b`).ok).toBe(true);
+    expect(run(machineOf(program), `${input}b`, WHOLE).ok).toBe(true);
   });
 
   test("a body nested a hundred thousand levels deep accepts and rejects", () => {
@@ -279,14 +356,17 @@ describe("linear time", () => {
     );
     expect(events(program, "ab")).toHaveLength(DEPTH + 2);
     expect(events(program, "xxab")).toHaveLength(DEPTH + 2);
-    expect(run(machineOf(program), "abx")).toMatchObject({
+    expect(run(machineOf(program), "abx", WHOLE)).toMatchObject({
       ok: false,
       offset: 2,
     });
-    expect(run(machineOf(program), "xa")).toMatchObject({
+    expect(run(machineOf(program), "xa", WHOLE)).toMatchObject({
       ok: false,
       offset: 2,
     });
-    expect(run(machineOf(program), "")).toMatchObject({ ok: false, offset: 0 });
+    expect(run(machineOf(program), "", WHOLE)).toMatchObject({
+      ok: false,
+      offset: 0,
+    });
   });
 });

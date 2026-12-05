@@ -1,3 +1,4 @@
+import type { Anchors } from "#internal/Emit";
 import { escapeInside, escapeOutside } from "#internal/Escape";
 import { fold } from "#internal/Walk";
 import type { Grammar, Node } from "@ghostry/aster";
@@ -354,9 +355,13 @@ export type Spans = readonly (readonly [number, number] | undefined)[];
  * collapsing. An `except` is one group around its {@link classOf} class, and
  * what it excludes is not an occurrence, since it matches no input of its own.
  * Groups open in pre-order, which numbers them the way {@link derived} numbers
- * occurrences.
+ * occurrences. `anchors` pins the ends as `toPattern` would.
  */
-export function capturing(grammar: Grammar, rule: string): RegExp {
+export function capturing(
+  grammar: Grammar,
+  rule: string,
+  anchors: Anchors = { start: true, end: true },
+): RegExp {
   const lookup = bodies(grammar);
   const out: string[] = [];
   const pending: (Expr | string)[] = [{ kind: "reference", name: rule }];
@@ -414,7 +419,9 @@ export function capturing(grammar: Grammar, rule: string): RegExp {
       }
     }
   }
-  return new RegExp(`^${out.join("")}$`, "dv");
+  const start = anchors.start ? "^" : "";
+  const end = anchors.end ? "$" : "";
+  return new RegExp(`${start}${out.join("")}${end}`, "dv");
 }
 
 function point(escape: (point: number) => string) {
@@ -476,7 +483,11 @@ export function derived(
     | { readonly kind: "close"; readonly index: number; readonly start: number }
     | { readonly kind: "clear"; readonly from: number; readonly to: number };
 
-  let cursor = 0;
+  /**
+   * Offsets are summed from where the parser says the match starts, so the
+   * root's span compares that start with the one JS found.
+   */
+  let cursor = node.span.start;
   const pending: Item[] = [{ kind: "open", expr: root, index: 0, value: node }];
   for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
     if (item.kind === "close") {

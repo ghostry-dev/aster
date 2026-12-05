@@ -2,7 +2,8 @@ import { AsterError, initialize, type Grammar } from "@ghostry/aster";
 import { compile, type Program } from "#internal/NFA";
 import { checkSync } from "recheck";
 import { expect, test } from "./index.ts";
-import { furthest } from "./fixtures/backtrack.ts";
+import type { Anchors } from "#internal/Emit";
+import { ANCHORINGS, furthest } from "./fixtures/backtrack.ts";
 import {
   capturing,
   captured,
@@ -38,6 +39,11 @@ const { analyze, toPattern, toRegExp, toParser } = initialize({
  *   original's AST with those nodes' records replaced by their values. The
  *   derivation check runs on the tagged original, which records every choice.
  *
+ * Every grammar is checked pinned at both ends, the default, and in one other
+ * anchoring chosen by its seed, so each anchoring covers a third of the seeds.
+ * There, membership is the regex pinned the same way, failures are the oracle's
+ * nearest miss, and the derivation includes which match JS chose.
+ *
  * The oracle here is the JS engine itself, not the NFA, so a bug shared by the
  * NFA and the parser still shows. `FUZZ_RUNS` and `FUZZ_SEED` widen a run: `bun
  * run fuzz` runs many more seeds than CI does. A failure prints its seed,
@@ -54,9 +60,10 @@ const SEED = Number(process.env["FUZZ_SEED"] ?? 1);
 function furthestWithin(
   program: Program,
   input: string,
+  anchors: Anchors,
 ): ReturnType<typeof furthest> | "too slow" {
   try {
-    return furthest(program, input, 200_000);
+    return furthest(program, input, anchors, 200_000);
   } catch {
     return "too slow";
   }
@@ -66,6 +73,7 @@ interface Failure {
   readonly seed: number;
   readonly grammar: string;
   readonly rule: string;
+  readonly anchored: unknown;
   readonly input: string;
   readonly problem: string;
   readonly expected: unknown;
@@ -90,8 +98,9 @@ function draw(random: Random): ReturnType<typeof randomGrammar> {
 }
 
 /**
- * Likely members (random derivations written out), their near misses, and every
- * short string over the grammar's alphabet.
+ * Likely members (random derivations written out), their near misses, two of
+ * them inside other text, for the anchorings that look for a match within the
+ * input, and every short string over the grammar's alphabet.
  */
 function inputs(
   grammar: Grammar,
@@ -103,8 +112,18 @@ function inputs(
     Array.from({ length: 8 }, () => sample(grammar, rule, random)),
   );
   const misses = [...samples].slice(0, 2).flatMap(nearMisses);
+  const around = (): string =>
+    Array.from({ length: random.int(0, 2) }, () => random.pick(alphabet)).join(
+      "",
+    );
+  const embedded = [...samples]
+    .slice(0, 2)
+    .map((sample) => `${around()}${sample}${around()}`);
   const shorts = strings(alphabet, 3);
-  return { samples, all: [...new Set([...samples, ...misses, ...shorts])] };
+  return {
+    samples,
+    all: [...new Set([...samples, ...misses, ...embedded, ...shorts])],
+  };
 }
 
 test(
@@ -113,6 +132,11 @@ test(
     const failures: Failure[] = [];
     let samples = 0;
     let accepted = 0;
+    /**
+     * How many derivations each anchoring compared, so one whose matches all
+     * went unchecked cannot pass.
+     */
+    const compared = new Map<unknown, number>();
 
     for (let run = 0; run < RUNS && failures.length < 5; run += 1) {
       const seed = SEED + run;
@@ -120,104 +144,116 @@ test(
       const { grammar, alphabet } = draw(random);
       const twin = unionTwin(grammar, new Random(seed + 0x9e3779b9));
 
+      const anchorings = [
+        ANCHORINGS[0],
+        ANCHORINGS[1 + (seed % (ANCHORINGS.length - 1))],
+      ].filter((entry) => entry !== undefined);
       for (const { name: rule } of grammar.rules) {
-        const v = toRegExp(grammar, rule);
-        const u = new RegExp(toPattern(grammar, rule), "u");
-        const parse = toParser(grammar, rule);
-        const parseTwin = toParser(twin, rule);
         const program = compile(grammar, rule);
-        const oracle = capturing(grammar, rule);
-        const fail = (
-          input: string,
-          problem: string,
-          expected: unknown,
-          actual: unknown,
-        ): void => {
-          failures.push({
-            seed,
-            grammar: JSON.stringify(grammar),
-            rule,
-            input: JSON.stringify(input),
-            problem,
-            expected,
-            actual,
-          });
-        };
-
-        if (toPattern(twin, rule) !== v.source)
-          fail(
-            "",
-            "the union twin emits another pattern",
-            v.source,
-            toPattern(twin, rule),
-          );
-
         const drawn = inputs(grammar, rule, alphabet, random);
         samples += drawn.samples.size;
-        for (const input of drawn.all) {
-          const result = parse(input);
-          const twinned = parseTwin(input);
-          if (twinned.ok !== result.ok)
-            fail(input, "the union twin disagrees", result.ok, twinned.ok);
-          else if (result.ok && twinned.ok) {
-            const expected = JSON.stringify(untagged(twin, rule, result.node));
-            const actual = JSON.stringify(plain(twinned.node));
-            if (actual !== expected)
-              fail(
-                input,
-                "the union twin parses differently",
-                expected,
-                actual,
-              );
-          } else if (!result.ok && !twinned.ok) {
-            const report = (failure: typeof result) =>
-              JSON.stringify([failure.span.start, failure.expected]);
-            if (report(twinned) !== report(result))
-              fail(
-                input,
-                "the union twin fails differently",
-                report(result),
-                report(twinned),
-              );
-          }
-          const matches = v.test(input);
-          if (u.test(input) !== matches)
-            fail(input, "the u and v regexes disagree", matches, !matches);
-          if (result.ok !== matches) {
-            fail(input, "regex and parser disagree", matches, result.ok);
-            continue;
-          }
-          if (!result.ok) {
-            const reached = furthestWithin(program, input);
-            const reported = {
-              offset: result.span.start,
-              expected: result.expected,
-            };
-            if (
-              reached !== "too slow"
-              && JSON.stringify(reported) !== JSON.stringify(reached)
-            )
-              fail(input, "a different failure", reached, reported);
-          }
-          const spans = captured(oracle, input);
-          if ((spans !== undefined) !== matches) {
-            fail(input, "the capturing regex disagrees", matches, !matches);
-            continue;
-          }
-          if (!result.ok || spans === undefined) continue;
-          if (drawn.samples.has(input)) accepted += 1;
-          const parsed = derived(grammar, rule, result.node);
-          const at = parsed.findIndex(
-            (span, index) =>
-              JSON.stringify(span) !== JSON.stringify(spans[index]),
-          );
-          if (at !== -1)
+        for (const [anchored, anchors] of anchorings) {
+          compared.set(anchored, compared.get(anchored) ?? 0);
+          const pattern = toPattern(grammar, rule, { anchored });
+          const v = toRegExp(grammar, rule, { anchored });
+          const u = new RegExp(pattern, "u");
+          const parse = toParser(grammar, rule, { anchored });
+          const parseTwin = toParser(twin, rule, { anchored });
+          const oracle = capturing(grammar, rule, anchors);
+          const fail = (
+            input: string,
+            problem: string,
+            expected: unknown,
+            actual: unknown,
+          ): void => {
+            failures.push({
+              seed,
+              grammar: JSON.stringify(grammar),
+              rule,
+              anchored,
+              input: JSON.stringify(input),
+              problem,
+              expected,
+              actual,
+            });
+          };
+
+          if (toPattern(twin, rule, { anchored }) !== pattern)
             fail(
-              input,
-              `different derivations at occurrence ${at}`,
-              spans[at] ?? null,
-              parsed[at] ?? null,
+              "",
+              "the union twin emits another pattern",
+              pattern,
+              toPattern(twin, rule, { anchored }),
             );
+
+          for (const input of drawn.all) {
+            const result = parse(input);
+            const twinned = parseTwin(input);
+            if (twinned.ok !== result.ok)
+              fail(input, "the union twin disagrees", result.ok, twinned.ok);
+            else if (result.ok && twinned.ok) {
+              const expected = JSON.stringify(
+                untagged(twin, rule, result.node),
+              );
+              const actual = JSON.stringify(plain(twinned.node));
+              if (actual !== expected)
+                fail(
+                  input,
+                  "the union twin parses differently",
+                  expected,
+                  actual,
+                );
+            } else if (!result.ok && !twinned.ok) {
+              const report = (failure: typeof result) =>
+                JSON.stringify([failure.span.start, failure.expected]);
+              if (report(twinned) !== report(result))
+                fail(
+                  input,
+                  "the union twin fails differently",
+                  report(result),
+                  report(twinned),
+                );
+            }
+            const matches = v.test(input);
+            if (u.test(input) !== matches)
+              fail(input, "the u and v regexes disagree", matches, !matches);
+            if (result.ok !== matches) {
+              fail(input, "regex and parser disagree", matches, result.ok);
+              continue;
+            }
+            if (!result.ok) {
+              const reached = furthestWithin(program, input, anchors);
+              const reported = {
+                offset: result.span.start,
+                expected: result.expected,
+              };
+              if (
+                reached !== "too slow"
+                && JSON.stringify(reported) !== JSON.stringify(reached)
+              )
+                fail(input, "a different failure", reached, reported);
+            }
+            const spans = captured(oracle, input);
+            if ((spans !== undefined) !== matches) {
+              fail(input, "the capturing regex disagrees", matches, !matches);
+              continue;
+            }
+            if (!result.ok || spans === undefined) continue;
+            if (anchored === true && drawn.samples.has(input)) accepted += 1;
+            compared.set(anchored, (compared.get(anchored) ?? 0) + 1);
+            const parsed = derived(grammar, rule, result.node);
+            const at = parsed.findIndex(
+              (span, index) =>
+                JSON.stringify(span) !== JSON.stringify(spans[index]),
+            );
+            if (at !== -1)
+              fail(
+                input,
+                `different derivations at occurrence ${at}`,
+                spans[at] ?? null,
+                parsed[at] ?? null,
+              );
+          }
         }
       }
     }
@@ -229,6 +265,7 @@ test(
      * miss when adjacent lone surrogates join into one astral character.
      */
     expect(accepted).toBeGreaterThan(samples * 0.8);
+    expect([...compared].filter(([, count]) => count === 0)).toEqual([]);
   },
   Math.max(60_000, RUNS * 100),
 );

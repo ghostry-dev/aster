@@ -1,4 +1,5 @@
 import { contains, merge, type CodePointSet } from "./CodePoints.ts";
+import type { Anchors } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
 import type { Mark, Program } from "./NFA.ts";
 import type { Expectation } from "./Types.ts";
@@ -13,14 +14,25 @@ export interface Event {
 
 /**
  * The outcome of running a program over an input. On success, `events` is the
- * winning thread's trace in forward order. On failure, `offset` is where the
- * last thread died: the start of the first code point no live thread could
- * consume, or the end of the input if threads reached it but none accepted.
- * Every thread moves in lockstep, so that is the furthest offset any derivation
- * reached. `expected` is what the threads alive there were waiting for.
+ * winning thread's trace in forward order, and the match covers `start` to
+ * `end`.
+ *
+ * On failure, `offset` and `expected` describe the nearest miss: of every
+ * attempt, the one that consumed the most input before it failed, the earliest
+ * if several tie. An attempt fails where its last thread died: the start of the
+ * first code point none of its threads could consume, or the end of the input
+ * if they reached it but none accepted. Its threads move in lockstep, so that
+ * is the furthest offset any of its derivations reached. `expected` is what its
+ * threads alive there were waiting for. With the start pinned there is one
+ * attempt, from offset 0.
  */
 export type Run =
-  | { readonly ok: true; readonly events: readonly Event[] }
+  | {
+      readonly ok: true;
+      readonly events: readonly Event[];
+      readonly start: number;
+      readonly end: number;
+    }
   | {
       readonly ok: false;
       readonly offset: number;
@@ -198,7 +210,8 @@ interface Trace {
 /**
  * Run a machine over `input` as a Pike VM: every live thread advances one code
  * point at a time, so the run is O(n × m) for an input of n code points and a
- * program of m states, however ambiguous the grammar is.
+ * program of m states, however ambiguous the grammar is, and whichever ends
+ * `anchors` pins.
  *
  * Each list of threads is kept in priority order, the order backtracking would
  * try them in. When two threads reach the same state at the same offset, the
@@ -208,10 +221,25 @@ interface Trace {
  * on the path JS regex backtracking would accept, and its trace is the
  * derivation.
  *
- * A thread list is two parallel arrays, of states and of traces, and only
- * `char` and `match` states are kept in one.
+ * The anchors change two things, as they do for a backtracking search:
+ *
+ * - **An unpinned start** is a new attempt at every offset. After each step, a
+ *   thread from the program's start joins the list last, below every thread of
+ *   an earlier attempt, so the earliest attempt that matches wins, as it does
+ *   in a search that tries each offset in turn. Each thread carries the offset
+ *   its attempt started at.
+ * - **An unpinned end** lets a thread accept wherever it reaches `match`. That
+ *   thread is kept as the result, and every thread after it in the list is
+ *   dropped, along with later attempts: backtracking would have stopped there.
+ *   The threads before it are preferred, so they run on, and the first of them
+ *   to reach `match` replaces it.
+ *
+ * A thread list is parallel arrays of states, of traces, and, when the start is
+ * unpinned, of the offsets their attempts started at. Only `char` and `match`
+ * states are kept in one. Threads of earlier attempts come first, so the list
+ * is sorted by start.
  */
-export function run(machine: Machine, input: string): Run {
+export function run(machine: Machine, input: string, anchors: Anchors): Run {
   const { op, next, second, land, low, high, sets } = machine;
   const size = op.length;
   /**
@@ -225,26 +253,35 @@ export function run(machine: Machine, input: string): Run {
    */
   const stackStates = new Int32Array(size + 1);
   const stackTraces: (Trace | null)[] = new Array<null>(size + 1);
+  /**
+   * With the start pinned every thread's attempt starts at 0, so the starts are
+   * only kept, and only allocated, when it is not.
+   */
+  const retried = !anchors.start;
   let states = new Int32Array(size);
   let traces: (Trace | null)[] = new Array<null>(size);
+  let starts = new Int32Array(retried ? size : 1);
   let count = 0;
   let nextStates = new Int32Array(size);
   let nextTraces: (Trace | null)[] = new Array<null>(size);
+  let nextStarts = new Int32Array(retried ? size : 1);
   let nextCount = 0;
 
   /**
-   * Add the threads reachable from `start` by ε-moves to the next list, in
-   * priority order. Pike's `addthread` recurses; this is the same depth-first
-   * order with an explicit stack, which is why a `split` pushes `second` and
-   * goes on to `first`: `first`'s whole closure is added before `second`'s.
+   * Add the threads reachable from `from` by ε-moves to the next list, in
+   * priority order, as threads of the attempt that started at `origin`. Pike's
+   * `addthread` recurses; this is the same depth-first order with an explicit
+   * stack, which is why a `split` pushes `second` and goes on to `first`:
+   * `first`'s whole closure is added before `second`'s.
    */
   const close = (
-    start: number,
+    from: number,
     trace: Trace | null,
     offset: number,
     step: number,
+    origin: number,
   ): void => {
-    stackStates[0] = start;
+    stackStates[0] = from;
     stackTraces[0] = trace;
     let depth = 1;
     while (depth > 0) {
@@ -265,6 +302,7 @@ export function run(machine: Machine, input: string): Run {
         } else if (kind === CHAR || kind === MATCH) {
           nextStates[nextCount] = state;
           nextTraces[nextCount] = current;
+          if (retried) nextStarts[nextCount] = origin;
           nextCount += 1;
           break;
         } else {
@@ -281,64 +319,159 @@ export function run(machine: Machine, input: string): Run {
   const advance = (): void => {
     const oldStates = states;
     const oldTraces = traces;
+    const oldStarts = starts;
     states = nextStates;
     traces = nextTraces;
+    starts = nextStarts;
     count = nextCount;
     nextStates = oldStates;
     nextTraces = oldTraces;
+    nextStarts = oldStarts;
     nextCount = 0;
+  };
+
+  /**
+   * How many threads at the head of the current list belong to the attempt that
+   * started at `origin`, the earliest one alive.
+   */
+  const attempt = (origin: number): number => {
+    let length = 0;
+    while (length < count && starts[length] === origin) length += 1;
+    return length;
   };
 
   let offset = 0;
   let step = 0;
-  close(machine.start, null, offset, step);
+  close(machine.start, null, offset, step, offset);
   advance();
 
-  while (offset < input.length) {
+  /**
+   * Hoisted so the step loop reads a local rather than a property.
+   */
+  const anywhere = !anchors.end;
+
+  /**
+   * The match so far: the accepting thread's trace, and where its attempt
+   * started and it ended. `matchStart` is -1 until a thread accepts.
+   */
+  let matchTrace: Trace | null = null;
+  let matchStart = -1;
+  let matchEnd = -1;
+  /**
+   * The nearest miss so far, kept only when the start is unpinned: the earliest
+   * attempt alive at `missOffset`, where it had consumed more than any attempt
+   * before it. Its expectations are read once it dies, from the list it was
+   * last alive in. With the start pinned there is one attempt, and it fails
+   * wherever the run stops, so nothing needs keeping.
+   */
+  let missStart = 0;
+  let missOffset = -1;
+  let missExpected: readonly Expectation[] | undefined;
+
+  for (;;) {
+    if (retried && matchStart === -1) {
+      const earliest = starts[0] ?? 0;
+      if (count > 0 && offset - earliest > missOffset - missStart) {
+        missStart = earliest;
+        missOffset = offset;
+        missExpected = undefined;
+      }
+    }
+
+    if (offset === input.length) {
+      for (let index = 0; index < count; index += 1) {
+        if (op[states[index] ?? -1] !== MATCH) continue;
+        matchTrace = traces[index] ?? null;
+        matchStart = retried ? (starts[index] ?? 0) : 0;
+        matchEnd = offset;
+        break;
+      }
+      break;
+    }
+
     const point = input.codePointAt(offset) ?? 0;
     const width = point > 0xffff ? 2 : 1;
     step += 1;
     for (let index = 0; index < count; index += 1) {
       const state = states[index] ?? -1;
-      if (op[state] !== CHAR) continue;
+      const kind = op[state];
+      if (kind !== CHAR) {
+        if (kind === MATCH && anywhere) {
+          matchTrace = traces[index] ?? null;
+          matchStart = retried ? (starts[index] ?? 0) : 0;
+          matchEnd = offset;
+          break;
+        }
+        continue;
+      }
       const from = low[state] ?? -1;
       const accepts =
         from === -1
           ? contains(sets[state] ?? [], point)
           : point >= from && point <= (high[state] ?? -1);
       if (accepts)
-        close(next[state] ?? -1, traces[index] ?? null, offset + width, step);
+        close(
+          next[state] ?? -1,
+          traces[index] ?? null,
+          offset + width,
+          step,
+          retried ? (starts[index] ?? 0) : 0,
+        );
     }
-    if (nextCount === 0)
-      return {
-        ok: false,
+    if (retried && matchStart === -1)
+      close(machine.start, null, offset + width, step, offset + width);
+    if (
+      retried
+      && missOffset === offset
+      && missExpected === undefined
+      && (nextCount === 0 || nextStarts[0] !== missStart)
+    )
+      missExpected = expected(
+        machine,
+        states,
+        traces,
+        attempt(missStart),
         offset,
-        expected: expected(machine, states, traces, count, offset),
-      };
+      );
+    if (nextCount === 0) break;
     advance();
     offset += width;
   }
 
-  for (let index = 0; index < count; index += 1) {
-    if (op[states[index] ?? -1] === MATCH)
-      return { ok: true, events: events(machine, traces[index] ?? null) };
-  }
+  if (matchStart !== -1)
+    return {
+      ok: true,
+      events: events(machine, matchTrace),
+      start: matchStart,
+      end: matchEnd,
+    };
+  if (!retried)
+    return {
+      ok: false,
+      offset,
+      expected: expected(machine, states, traces, count, offset),
+    };
+  if (missOffset === -1)
+    throw new AsterError.InternalError("no attempt was made");
   return {
     ok: false,
-    offset,
-    expected: expected(machine, states, traces, count, offset),
+    offset: missOffset,
+    expected:
+      missExpected
+      ?? expected(machine, states, traces, attempt(missStart), missOffset),
   };
 }
 
 /**
- * What the threads alive at the failure offset were waiting for, in their
- * priority order, without duplicates. A thread on `match` expected the end of
- * the input. A thread on `char` expected the outermost rule it had entered at
- * this offset, if it had entered one, and otherwise the characters themselves;
- * those are merged into a single entry.
+ * What the first `count` threads, those of the attempt that missed nearest,
+ * were waiting for at the failure offset, in their priority order, without
+ * duplicates. A thread on `match` expected the end of the input. A thread on
+ * `char` expected the outermost rule it had entered at this offset, if it had
+ * entered one, and otherwise the characters themselves; those are merged into a
+ * single entry.
  *
- * The rule being parsed is never reported: it is open at offset 0 on every
- * thread, so "expected logLine" would be the answer to every failure there, and
+ * The rule being parsed is never reported: it is open where every attempt
+ * starts, so "expected logLine" would be the answer to every failure there, and
  * it says nothing the caller does not know. The rules inside it do.
  */
 function expected(

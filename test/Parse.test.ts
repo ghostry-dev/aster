@@ -16,6 +16,7 @@ import {
   type Node,
   type ParseFailure,
   type ParseResult,
+  type ParserOptions,
   type RuleNames,
 } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
@@ -25,6 +26,48 @@ import { nearMisses } from "./fixtures/inputs.ts";
 import { realistic } from "./stress/Realistic.ts";
 
 const { toRegExp, toParser } = initialize();
+
+/**
+ * Patterns pinned at one end are often slow in a backtracking engine, so the
+ * regexes these tests compare with come from an instance that allows them.
+ */
+const open = initialize({ allowedComplexity: "exponential" });
+
+/**
+ * Every `anchored` a parser accepts. Indexing an optional property adds
+ * `undefined`, which `exactOptionalPropertyTypes` will not pass back.
+ */
+type Anchored = Exclude<ParserOptions["anchored"], undefined>;
+const ANCHORED: readonly Anchored[] = [true, "start", "end", false];
+
+/**
+ * Where the regex pinned the same way matches, as `[start, end]`, or
+ * `undefined` where it does not.
+ */
+function regexMatch(
+  grammar: Grammar,
+  rule: string,
+  anchored: Anchored,
+  input: string,
+): readonly [number, number] | undefined {
+  const match = open.toRegExp(grammar, rule, { anchored }).exec(input);
+  return match === null
+    ? undefined
+    : [match.index, match.index + match[0].length];
+}
+
+/**
+ * Where the parser pinned that way matches, in the same shape.
+ */
+function parseMatch(
+  grammar: Grammar,
+  rule: string,
+  anchored: Anchored,
+  input: string,
+): readonly [number, number] | undefined {
+  const result = toParser(grammar, rule, { anchored })(input);
+  return result.ok ? [result.node.span.start, result.node.span.end] : undefined;
+}
 
 type Realistic = RuleNames<typeof realistic>;
 type AnyNode = Node<string, unknown>;
@@ -373,6 +416,94 @@ describe("union", () => {
   });
 });
 
+describe("anchored", () => {
+  const domains = grammar()
+    .define("name", () => oneOrMore(range("a", "z")))
+    .define("domain", ({ name }) =>
+      sequence([name, literal("."), literal("com")]),
+    )
+    .define("short", () => either(literal("a"), literal("ab")))
+    .compose();
+
+  /**
+   * The match each anchoring finds, as `[start, end]`, or `undefined` for none.
+   */
+  const cases: readonly (readonly [
+    Anchored,
+    string,
+    readonly [number, number] | undefined,
+  ])[] = [
+    [true, "example.com", [0, 11]],
+    [true, "example.com!", undefined],
+    ["start", "example.com!", [0, 11]],
+    ["start", "!example.com", undefined],
+    ["end", "see example.com", [4, 15]],
+    ["end", "example.com!", undefined],
+    [false, "see example.com now", [4, 15]],
+    [false, "a.com b.com", [0, 5]],
+    [false, "no domain here", undefined],
+  ];
+
+  test.each(cases)(
+    "anchored: %p, on %p, matches %p, as the regex does",
+    ({ row: [anchored, input, expected] }) => {
+      expect(parseMatch(domains, "domain", anchored, input)).toEqual(expected);
+      expect(regexMatch(domains, "domain", anchored, input)).toEqual(expected);
+    },
+  );
+
+  test("the root node is the match, and its children are its parts", () => {
+    const root = parsed(
+      toParser(domains, "domain", { anchored: false })("see example.com now"),
+    );
+    expect(root.text).toBe("example.com");
+    expect(root.children[0].text).toBe("example");
+    expect(root.children[0].span).toMatchObject({ start: 4, end: 11 });
+  });
+
+  test("with the end unpinned, the preferred match wins, not the longest", () => {
+    const root = parsed(
+      toParser(domains, "short", { anchored: "start" })("abc"),
+    );
+    expect([root.text, root.children.alternative]).toEqual(["a", 0]);
+    expect(regexMatch(domains, "short", "start", "abc")).toEqual([0, 1]);
+  });
+
+  test("with the start unpinned, the earliest match wins", () => {
+    const root = parsed(toParser(domains, "short", { anchored: "end" })("xab"));
+    expect([root.text, root.children.alternative]).toEqual(["ab", 1]);
+  });
+
+  test.each(ANCHORED)(
+    "anchored: %p, the realistic grammar finds what the regex finds",
+    ({ row: anchored }) => {
+      const samples: readonly (readonly [Realistic, string])[] = [
+        ["timestamp", "2026-11-15T09:30:00.123+05:30"],
+        ["semver", "10.20.30-alpha.1+build.5"],
+        ["ipv4", "192.168.0.1"],
+        ["uri", "https://example.com/a/b?q=1#top"],
+      ];
+      for (const [rule, sample] of samples)
+        for (const input of [
+          sample,
+          `x ${sample}`,
+          `${sample} x`,
+          `x ${sample} x`,
+          ...nearMisses(sample),
+        ])
+          expect([
+            rule,
+            input,
+            parseMatch(realistic, rule, anchored, input),
+          ]).toEqual([
+            rule,
+            input,
+            regexMatch(realistic, rule, anchored, input),
+          ]);
+    },
+  );
+});
+
 describe("positions", () => {
   const composed = grammar()
     .define("char", () => either(range("a", "z"), range("😀", "😿")))
@@ -526,6 +657,34 @@ describe("size", () => {
     expect(unwrap("ab")).toEqual([DEPTH, "ab", undefined]);
     expect(unwrap("xab")).toEqual([DEPTH, "ab", "x"]);
     expect(failedAt(parse("abx"))).toBe(2);
+  });
+
+  test("anchored anywhere but the start, a long input is still linear", () => {
+    const composed = grammar()
+      .define("letters", () => oneOrMore(range("a", "z")))
+      .compose();
+    const input = `${"a".repeat(100_000)}!`;
+    for (const anchored of ["end", false] as const) {
+      const started = performance.now();
+      const result = toParser(composed, "letters", { anchored })(input);
+      expect(performance.now() - started).toBeLessThan(1_000);
+      if (anchored === "end") expect(failedAt(result)).toBe(100_000);
+      else
+        expect(parsed(result).span).toMatchObject({ start: 0, end: 100_000 });
+    }
+  });
+
+  test("a body nested a hundred thousand levels deep is found inside text", () => {
+    const body = deep(100_000);
+    const parse = toParser(
+      grammar()
+        .define("deep", () => body)
+        .compose(),
+      "deep",
+      { anchored: false },
+    );
+    expect(parsed(parse("yyxab!")).span).toMatchObject({ start: 2, end: 5 });
+    expect(failedAt(parse("yya"))).toBe(3);
   });
 
   test("a hundred thousand iterations of a named rule parse", () => {

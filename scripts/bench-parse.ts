@@ -70,7 +70,7 @@ for (const [rule, input] of CASES) {
     characters: input.length,
     regex: format(measure(() => regex.test(input))),
     parse: format(measure(() => parse(input))),
-    vm: format(measure(() => run(machine, input))),
+    vm: format(measure(() => run(machine, input, { start: true, end: true }))),
     rejected: format(measure(() => parse(missed))),
   };
 }

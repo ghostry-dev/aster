@@ -205,3 +205,58 @@ describe("where it failed", () => {
     );
   });
 });
+
+/**
+ * Pinned at the start, a parse makes one attempt and fails where it got
+ * furthest. Unpinned, it makes an attempt at every offset, and reports the one
+ * that consumed the most input before it failed, the earliest if several tie.
+ */
+describe("the nearest miss", () => {
+  const domains = grammar()
+    .define("name", () => oneOrMore(range("a", "z")))
+    .define("domain", ({ name }) =>
+      sequence([name, literal("."), literal("com")]),
+    )
+    .compose();
+
+  const cases: readonly (readonly ["start" | "end" | false, string, string])[] =
+    [
+      /** The longest attempt is the first, though a later one reaches the end. */
+      ["end", "foo.org", 'Expected "c" at 1:5, found "o".'],
+      /** The longest attempt is not the one that gets furthest into the input. */
+      [false, "see example.co and x.", 'Expected "m" at 1:15, found " ".'],
+      /** A whole match, followed by more input. */
+      ["end", "x example.com y", 'Expected end of input at 1:14, found " ".'],
+      /** Two attempts consume as much; the earlier is reported. */
+      [false, "ab.x cd.y", 'Expected "c" at 1:4, found "x".'],
+      /** Every attempt fails where it starts, so the first one is reported. */
+      [false, "!!", 'Expected name at 1:1, found "!".'],
+      /** Pinned at the start, there is only the attempt from offset 0. */
+      ["start", "foo.org", 'Expected "c" at 1:5, found "o".'],
+    ];
+
+  test.each(cases)(
+    "anchored: %p, on %p",
+    ({ row: [anchored, input, message] }) => {
+      expect(
+        rejected(toParser(domains, "domain", { anchored })(input)).message,
+      ).toBe(message);
+    },
+  );
+
+  test("only the reported attempt's expectations are listed", () => {
+    const composed = grammar()
+      .define("pair", () =>
+        either(
+          sequence([literal("a"), literal("b")]),
+          sequence([literal("c"), literal("d")]),
+        ),
+      )
+      .compose();
+    const failure = rejected(
+      toParser(composed, "pair", { anchored: false })("axc"),
+    );
+    expect(failure.span).toMatchObject({ start: 1, end: 2 });
+    expect(failure.expected).toEqual([characters(["b", "b"])]);
+  });
+});

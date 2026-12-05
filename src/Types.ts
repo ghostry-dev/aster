@@ -350,7 +350,8 @@ export type AstOf<$Grammar extends Grammar, $Name extends RuleNames<$Grammar>> =
     : never;
 
 /**
- * A successful parse: the root rule's node.
+ * A successful parse: the root rule's node. Its span is the match, which is the
+ * whole input unless the parser was built to pin only one end, or neither.
  */
 export interface ParseSuccess<$Node> {
   readonly ok: true;
@@ -379,7 +380,11 @@ export type Expectation =
   | { readonly kind: "end" };
 
 /**
- * A failed parse, reported at the furthest offset any derivation reached.
+ * A failed parse, reported at the nearest miss. A parser pinned at the start
+ * makes one attempt, from the start of the input, and fails at the furthest
+ * offset any derivation reached. One that is not makes an attempt at every
+ * offset, and reports the attempt that consumed the most input before it
+ * failed, the earliest if several tie.
  *
  * `span` starts there and covers the code point found, so it is empty when the
  * input ran out. `expected` lists what could have come next, in the order the
@@ -401,7 +406,8 @@ export type ParseResult<$Node> = ParseSuccess<$Node> | ParseFailure;
 
 /**
  * A compiled parser for one rule. It accepts exactly the strings the rule's
- * anchored regex accepts, and picks the derivation that regex would.
+ * regex accepts when pinned to the same ends, and picks the match and the
+ * derivation that regex would.
  */
 export type Parser<$Node> = (input: string) => ParseResult<$Node>;
 
@@ -411,16 +417,37 @@ export type Parser<$Node> = (input: string) => ParseResult<$Node>;
 export interface PatternOptions {
   /**
    * Which ends of the input the pattern is pinned to. `true`, the default, pins
-   * both, `^(?:…)$`, so the whole input must match: that is what the parser
-   * accepts, and what a JSON Schema `pattern` needs to mean "is a valid X"
-   * rather than "contains a valid X". `"start"` pins only the start, `^(?:…)`,
-   * to test whether the input begins with a match, and `"end"` only the end,
-   * `(?:…)$`, to test whether it ends with one. `false` pins neither, to search
-   * for a match anywhere in a longer string.
+   * both, `^(?:…)$`, so the whole input must match: that is what a parser
+   * accepts by default, and what a JSON Schema `pattern` needs to mean "is a
+   * valid X" rather than "contains a valid X". `"start"` pins only the start,
+   * `^(?:…)`, to test whether the input begins with a match, and `"end"` only
+   * the end, `(?:…)$`, to test whether it ends with one. `false` pins neither,
+   * to search for a match anywhere in a longer string.
    *
    * A pattern not pinned at the start is retried at every offset, so it can be
    * slower than the anchored one: `[a-z]+` is linear anchored and quadratic as
    * `"end"`, on a long run of letters followed by anything else.
+   */
+  readonly anchored?: boolean | "start" | "end";
+}
+
+/**
+ * Options for `toParser`.
+ */
+export interface ParserOptions {
+  /**
+   * Which ends of the input the parser is pinned to, as for `toPattern`: it
+   * accepts exactly what the regex pinned the same way accepts. `true`, the
+   * default, parses the whole input. `"start"` parses the match at the start of
+   * the input and `"end"` the match at its end, and `false` finds the first
+   * match anywhere. Where the start is not pinned, the earliest match wins;
+   * where the end is not, the parse stops at the first match the grammar
+   * prefers, which need not be the longest: `either(literal("a"),
+   * literal("ab"))` matches `a` at the start of `abc`. The root node's span is
+   * the match.
+   *
+   * The parser is linear in the input for every grammar and every anchoring,
+   * including the ones whose pattern is slow.
    */
   readonly anchored?: boolean | "start" | "end";
 }
@@ -535,14 +562,16 @@ export interface Initialized {
   ): RegExp;
 
   /**
-   * A parser for a rule. It accepts exactly the strings `toRegExp` accepts,
-   * returns the derivation JS regex backtracking would pick, and runs in time
-   * linear in the input for every grammar, including ones whose pattern
-   * `toRegExp` refuses.
+   * A parser for a rule. It accepts exactly the strings `toRegExp` accepts with
+   * the same `anchored`, returns the match and the derivation JS regex
+   * backtracking would pick, and runs in time linear in the input for every
+   * grammar, including ones whose pattern `toRegExp` refuses. Throws
+   * `InvalidOptionError` for an `anchored` it does not accept.
    */
   toParser<$Grammar extends Grammar, $Name extends RuleNames<$Grammar>>(
     grammar: $Grammar,
     rule: $Name,
+    options?: ParserOptions,
   ): Parser<AstOf<$Grammar, $Name>>;
 
   /**

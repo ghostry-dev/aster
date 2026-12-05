@@ -153,12 +153,14 @@ describe("pattern shape", () => {
         () => toRegExp(shapes, "word", { anchored: row }),
         // @ts-expect-error not an anchoring
         () => initialize().analyze(shapes, "word", { anchored: row }),
+        // @ts-expect-error not an anchoring
+        () => initialize().toParser(shapes, "word", { anchored: row }),
       ]) {
         const error = attest.throws(AsterError.InvalidOptionError, call);
         expect(error.name).toBe("@ghostry/aster:InvalidOptionError");
         expect([error.option, error.value]).toEqual(["anchored", row]);
         expect(error.message).toBe(
-          `toPattern(), toRegExp(), and analyze() do not accept `
+          `toPattern(), toRegExp(), toParser(), and analyze() do not accept `
             + `${JSON.stringify(row)} for "anchored".`,
         );
       }

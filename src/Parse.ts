@@ -1,3 +1,4 @@
+import type { Anchors } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
 import { failure } from "./Failure.ts";
 import { compile } from "./NFA.ts";
@@ -7,10 +8,11 @@ import { load, run, type Event } from "./VM.ts";
 import { fold } from "./Walk.ts";
 
 /**
- * Compile a parser for `rule`. It accepts exactly the strings
- * `toRegExp(grammar, rule)` accepts and, where an input has several
- * derivations, returns the one JS regex backtracking would find. It runs in
- * time linear in the input for every grammar.
+ * Compile a parser for `rule`, pinned to the ends `anchors` asks for. It
+ * accepts exactly the strings `toRegExp(grammar, rule)` with the same anchors
+ * accepts and, where an input has several derivations or several matches,
+ * returns the one JS regex backtracking would find. It runs in time linear in
+ * the input for every grammar and every anchoring.
  *
  * Compilation happens once, here, so build a parser once and call it many
  * times. The grammar is checked as `toPattern` checks it.
@@ -18,7 +20,11 @@ import { fold } from "./Walk.ts";
 export function toParser<
   $Grammar extends Grammar,
   $Name extends RuleNames<$Grammar>,
->(grammar: $Grammar, rule: $Name): Parser<AstOf<$Grammar, $Name>> {
+>(
+  grammar: $Grammar,
+  rule: $Name,
+  anchors: Anchors,
+): Parser<AstOf<$Grammar, $Name>> {
   const machine = load(compile(grammar, rule));
   const last = grammar.rules.findIndex(
     (definition) => definition.name === rule,
@@ -28,10 +34,10 @@ export function toParser<
   if (root === undefined) throw new AsterError.InternalError(`no rule ${rule}`);
 
   return (input) => {
-    const result = run(machine, input);
+    const result = run(machine, input, anchors);
     const source = new Source(input);
     if (!result.ok) return failure(source, result.offset, result.expected);
-    const node = replay(root, tables, result.events, source);
+    const node = replay(root, tables, result, source);
     return { ok: true, node: node as AstOf<$Grammar, $Name> };
   };
 }
@@ -175,7 +181,8 @@ const NONE: unknown[] = [];
  * An except is a leaf here, though its excluded expressions are in its table as
  * children: the NFA compiled it to one `char` state, so the trace holds no
  * marks from inside it. `enter`/`exit` marks give each rule its span, and are
- * checked against the cursor.
+ * checked against the cursor, which starts where the match does and must end
+ * where it ends.
  *
  * The loop alternates between two moves. Opening reaches a node and either
  * produces its value at once or pushes a frame and opens a child. Delivering
@@ -189,11 +196,16 @@ const NONE: unknown[] = [];
 function replay(
   root: Table,
   tables: readonly Table[],
-  events: readonly Event[],
+  match: {
+    readonly events: readonly Event[];
+    readonly start: number;
+    readonly end: number;
+  },
   source: Source,
 ): unknown {
   const { input } = source;
-  let cursor = 0;
+  const { events } = match;
+  let cursor = match.start;
   let at = 0;
 
   const event = (): Event => {
@@ -359,7 +371,7 @@ function replay(
     }
   }
 
-  if (at !== events.length || cursor !== input.length)
+  if (at !== events.length || cursor !== match.end)
     throw new AsterError.InternalError("the trace was not fully replayed");
   return value;
 }
