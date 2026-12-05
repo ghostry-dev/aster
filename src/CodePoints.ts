@@ -107,3 +107,17 @@ export function intersect(
   }
   return both;
 }
+
+/**
+ * Whether to write a set negated: when its complement has fewer ranges, or as
+ * many and the negated text is shorter. Failure messages choose the same way.
+ */
+export function negatedFirst(
+  set: CodePointSet,
+  missing: CodePointSet,
+  positive: string,
+  negated: string,
+): boolean {
+  if (missing.length !== set.length) return missing.length < set.length;
+  return negated.length < positive.length;
+}

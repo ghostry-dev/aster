@@ -4,6 +4,7 @@ import {
   codePoints,
   complement,
   merge,
+  negatedFirst,
   type CodePointSet,
 } from "./CodePoints.ts";
 import { AsterError } from "./Error.ts";
@@ -323,10 +324,14 @@ function group(text: string): string {
  * character twice in a row (which `v` would read as a reserved double
  * punctuator such as `&&`).
  *
- * The class is written negated, `[^…]`, when that is shorter, which it is for a
- * set that leaves out a few code points, as an `except` does. Which form is
- * chosen depends only on the set, never on whether it came from an `except`, so
- * the same set is always written the same way. Every code point is `[^]`.
+ * The class is written negated, `[^…]`, when that takes fewer ranges, which it
+ * does for a set that leaves out a few code points, as an `except` does, and
+ * when the two take as many, if it is shorter. Ranges come first because the
+ * text's length depends on escaping: a set of invisible characters escapes to a
+ * long positive class, while its complement, mostly printable, would be shorter
+ * but unreadable. Which form is chosen depends only on the set, never on
+ * whether it came from an `except`, so the same set is always written the same
+ * way. Every code point is `[^]`.
  */
 function characterClass(ranges: CodePointSet): Fragment {
   const merged = merge(ranges);
@@ -335,9 +340,12 @@ function characterClass(ranges: CodePointSet): Fragment {
   if (merged.length === 1 && only !== undefined && only[0] === only[1]) {
     return { text: escapeOutside(only[0]), level: ATOM, set: merged, node };
   }
+  const missing = complement(merged);
   const positive = `[${members(merged)}]`;
-  const negated = `[^${members(complement(merged))}]`;
-  const text = negated.length < positive.length ? negated : positive;
+  const negated = `[^${members(missing)}]`;
+  const text = negatedFirst(merged, missing, positive, negated)
+    ? negated
+    : positive;
   return { text, level: ATOM, set: merged, node };
 }
 

@@ -15,9 +15,11 @@
  *   character is ever written twice in a row, and those need no escape.
  * - Characters that are invisible or that a JSON string or a line-based tool
  *   would mangle are written as `\t \n \v \f \r` or `\u{…}`: C0 and C1
- *   controls, DEL, U+2028/U+2029, U+FEFF, lone surrogates, and noncharacters.
- *   The last noncharacter, U+10FFFF, ends every class that runs to the end of
- *   the code space, as the complement of an `except` usually does.
+ *   controls, DEL, U+2028/U+2029, U+FEFF, lone surrogates, noncharacters, and
+ *   the space separators other than the space itself, which a reader cannot
+ *   tell from a space. The last noncharacter, U+10FFFF, ends every class that
+ *   runs to the end of the code space, as the complement of an `except` usually
+ *   does.
  *
  * @module
  */
@@ -76,8 +78,14 @@ export function hidden(point: number): boolean {
   return (
     point < 0x20
     || (point >= 0x7f && point <= 0x9f)
+    || point === 0xa0
+    || point === 0x1680
+    || (point >= 0x2000 && point <= 0x200a)
     || point === 0x2028
     || point === 0x2029
+    || point === 0x202f
+    || point === 0x205f
+    || point === 0x3000
     || point === 0xfeff
     || (point >= 0xd800 && point <= 0xdfff)
     || (point >= 0xfdd0 && point <= 0xfdef)

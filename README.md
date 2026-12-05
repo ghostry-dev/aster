@@ -109,7 +109,7 @@ toPattern(version, "version");
 // "^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9a-z]+)?$"
 ```
 
-`number` is written once and used three times, where the regex repeats it in full. TypeScript checks every rule name, so a typo is a type error rather than a regex that quietly matches something else. Common classes such as `digit` and `hexDigit` come ready-made from `@ghostry/aster/ascii`, `union` gives back the character a tag matched rather than which alternative it was, and `except` is a negated class: `except(literal('"'))` is `[^"]`. See [Defining grammars](https://docs.ghostry.dev/aster/guides/grammars).
+`number` is written once and used three times, where the regex repeats it in full. TypeScript checks every rule name, so a typo is a type error rather than a regex that quietly matches something else. Common classes such as `digit` and `hexDigit` come ready-made from `@ghostry/aster/ascii`, and Unicode `whitespace` (JS `\s`) from `@ghostry/aster/unicode`, `union` gives back the character a tag matched rather than which alternative it was, and `except` is a negated class: `except(literal('"'))` is `[^"]`. See [Defining grammars](https://docs.ghostry.dev/aster/guides/grammars).
 
 ## Safe by default
 

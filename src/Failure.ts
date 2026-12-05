@@ -1,4 +1,4 @@
-import { complement, type CodePointSet } from "./CodePoints.ts";
+import { complement, negatedFirst, type CodePointSet } from "./CodePoints.ts";
 import { hidden } from "./Escape.ts";
 import { Source, SourceSpan } from "./Source.ts";
 import type { Expectation, ParseFailure } from "./Types.ts";
@@ -31,9 +31,10 @@ export function failure(
  * An expectation as a person reads it: a rule by name, characters as a quoted
  * character or a class, and the end of the input in words.
  *
- * A class is written negated, `[^"]`, when that is shorter, as the emitter
- * writes one, so an `except` reads as what it leaves out rather than as ranges
- * that end at U+10FFFF. A class of every code point is "any character".
+ * A class is written negated, `[^"]`, when that takes fewer ranges, or as many
+ * and is shorter, as the emitter writes one, so an `except` reads as what it
+ * leaves out rather than as ranges that end at U+10FFFF. A class of every code
+ * point is "any character".
  */
 function describe(expectation: Expectation): string {
   switch (expectation.kind) {
@@ -57,7 +58,7 @@ function describe(expectation: Expectation): string {
       if (missing.length === 0) return "any character";
       const positive = `[${members(set)}]`;
       const negated = `[^${members(missing)}]`;
-      return negated.length < positive.length ? negated : positive;
+      return negatedFirst(set, missing, positive, negated) ? negated : positive;
     }
   }
 }

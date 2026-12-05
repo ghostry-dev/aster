@@ -11,8 +11,8 @@
  * 1:3`.
  *
  * Every class is ASCII only. `letter` is `A-Z` and `a-z`, not every Unicode
- * letter, and `whitespace` is the six ASCII whitespace characters, not JS
- * `\s`.
+ * letter, and `whitespace` is the six ASCII whitespace characters, not JS `\s`,
+ * which `@ghostry/aster/unicode` has.
  *
  * Importing the module as a namespace, `import * as ascii`, keeps these names
  * apart from a builder's own `({ digit }) =>`.
