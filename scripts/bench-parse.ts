@@ -60,8 +60,8 @@ function format(microseconds: number): string {
 
 const rows: Record<string, Record<string, string | number>> = {};
 for (const [rule, input] of CASES) {
-  const regex = toRegExp(realistic, rule);
-  const parse = toParser(realistic, rule);
+  const regex = toRegExp(realistic.rules[rule]);
+  const parse = toParser(realistic.rules[rule]);
   const machine = load(compile(realistic, rule));
   const missed = `${input.slice(0, -1)}\u0000`;
   if (!regex.test(input) || !parse(input).ok || parse(missed).ok)
@@ -78,9 +78,8 @@ console.table(rows);
 
 const letters = grammar()
   .define("letter", () => range("a", "z"))
-  .define("text", ({ letter }) => zeroOrMore(letter))
-  .compose();
-const parseText = toParser(letters, "text");
+  .compose("text", ({ letter }) => zeroOrMore(letter));
+const parseText = toParser(letters);
 const long = "x".repeat(1_000_000);
 console.log(
   `1,000,000 characters of one-character rules: ${format(measure(() => parseText(long), 3000))} per parse`,

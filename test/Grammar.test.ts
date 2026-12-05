@@ -12,7 +12,7 @@ import {
   zeroOrMore,
   type Vocabulary,
 } from "@ghostry/aster";
-import { attest, expect, test } from "./index.ts";
+import { attest, describe, expect, test } from "./index.ts";
 
 test("rules are stored in definition order as name-referenced plain data", () => {
   const composed = grammar()
@@ -20,7 +20,7 @@ test("rules are stored in definition order as name-referenced plain data", () =>
     .define("year", ({ digit }) => sequence([digit, digit, digit, digit]))
     .compose();
 
-  expect(composed.rules).toEqual([
+  expect(composed.definitions).toEqual([
     { name: "digit", body: { kind: "range", from: "0", to: "9" } },
     {
       name: "year",
@@ -144,7 +144,146 @@ test("builders are immutable, so chains branch from a shared prefix", () => {
   const left = base.define("left", () => literal("l")).compose();
   const right = base.define("right", () => literal("r")).compose();
 
-  expect(base.compose().rules.map((rule) => rule.name)).toEqual(["digit"]);
-  expect(left.rules.map((rule) => rule.name)).toEqual(["digit", "left"]);
-  expect(right.rules.map((rule) => rule.name)).toEqual(["digit", "right"]);
+  expect(base.compose().definitions.map((rule) => rule.name)).toEqual([
+    "digit",
+  ]);
+  expect(left.definitions.map((rule) => rule.name)).toEqual(["digit", "left"]);
+  expect(right.definitions.map((rule) => rule.name)).toEqual([
+    "digit",
+    "right",
+  ]);
+});
+
+describe("entry rules", () => {
+  const base = grammar()
+    .define("digit", () => range("0", "9"))
+    .define("dash", () => literal("-"));
+  const date = base.compose("date", ({ digit, dash }) =>
+    sequence([digit, dash, digit]),
+  );
+
+  test("compose(name, build) defines the entry rule last", () => {
+    expect(date.entry).toBe("date");
+    expect(date.definitions.map(({ name }) => name)).toEqual([
+      "digit",
+      "dash",
+      "date",
+    ]);
+    expect(date.definitions[2]?.body).toEqual({
+      kind: "sequence",
+      items: [
+        { kind: "reference", name: "digit" },
+        { kind: "reference", name: "dash" },
+        { kind: "reference", name: "digit" },
+      ],
+    });
+  });
+
+  test("compose() leaves the entry out rather than undefined", () => {
+    const composed = base.compose();
+    expect("entry" in composed).toBe(false);
+    expect(Object.keys(composed)).toEqual(["definitions"]);
+    expect(Object.keys(date)).toEqual(["definitions", "entry"]);
+  });
+
+  test("the entry rule's body is checked as define checks a body", () => {
+    const error = attest.throws(AsterError.NullableQuantifierError, () =>
+      base.compose("loop", () => oneOrMore(optional(literal("a")))),
+    );
+    expect(error.rule).toBe("loop");
+    attest.throws(AsterError.UnknownReferenceError, () =>
+      base.compose("late", () => ({ kind: "reference", name: "nope" })),
+    );
+  });
+
+  test("the entry rule's name must be new", () => {
+    const error = attest.throws(AsterError.DuplicateRuleError, () =>
+      // @ts-expect-error `digit` is already defined; the runtime check is under test
+      base.compose("digit", () => literal("0")),
+    );
+    expect(error.rule).toBe("digit");
+  });
+
+  test("a rejected entry rule leaves the builder unchanged", () => {
+    attest.throws(AsterError.InvalidRangeError, () =>
+      base.compose("bad", () => range("z", "a")),
+    );
+    expect(base.compose().definitions.map(({ name }) => name)).toEqual([
+      "digit",
+      "dash",
+    ]);
+  });
+
+  test("the entry rule's body is frozen, every array included", () => {
+    const items = [literal("a")];
+    const composed = grammar().compose("rule", () => ({
+      kind: "sequence",
+      items,
+    }));
+    expect(Object.isFrozen(composed.definitions[0]?.body)).toBe(true);
+    expect(Object.isFrozen(items)).toBe(true);
+  });
+});
+
+describe("rules", () => {
+  const base = grammar()
+    .define("digit", () => range("0", "9"))
+    .define("dash", () => literal("-"));
+  const date = base.compose("date", ({ digit, dash }) =>
+    sequence([digit, dash, digit]),
+  );
+
+  test("each rule is the same grammar entered there", () => {
+    const { digit } = date.rules;
+    expect(digit.entry).toBe("digit");
+    expect(digit.definitions).toBe(date.definitions);
+    expect(digit.rules).toBe(date.rules);
+  });
+
+  test("a grammar with an entry rule is its own entry in rules", () => {
+    expect(date.rules.date).toBe(date);
+  });
+
+  test("a grammar without an entry rule still has every rule", () => {
+    const composed = base.compose();
+    expect(Object.keys(composed.rules)).toEqual(["digit", "dash"]);
+    expect(composed.rules.dash.entry).toBe("dash");
+    expect(composed.rules.dash.rules).toBe(composed.rules);
+  });
+
+  test("each rule's grammar is made once", () => {
+    expect(date.rules.digit).toBe(date.rules.digit);
+    expect(date.rules.digit.rules.dash).toBe(date.rules.dash);
+  });
+
+  test("rules is not enumerable, so JSON holds only the data", () => {
+    expect(Object.keys(date)).not.toContain("rules");
+    expect(Object.keys(JSON.parse(JSON.stringify(date)))).toEqual([
+      "definitions",
+      "entry",
+    ]);
+    expect(JSON.parse(JSON.stringify(date.rules.digit)).entry).toBe("digit");
+  });
+
+  test("every grammar and its rules are frozen", () => {
+    expect(Object.isFrozen(date)).toBe(true);
+    expect(Object.isFrozen(date.definitions)).toBe(true);
+    expect(Object.isFrozen(date.rules)).toBe(true);
+    expect(Object.isFrozen(date.rules.digit)).toBe(true);
+  });
+
+  test("a name that is not a rule reads as undefined", () => {
+    const rules: Record<string, unknown> = date.rules;
+    expect(rules["toString"]).toBeUndefined();
+    expect(rules["constructor"]).toBeUndefined();
+    expect(rules["nope"]).toBeUndefined();
+  });
+
+  test("a rule named __proto__ is an own key", () => {
+    const composed = grammar()
+      .define("__proto__", () => literal("p"))
+      .compose();
+    expect(Object.keys(composed.rules)).toEqual(["__proto__"]);
+    expect(composed.rules.__proto__.entry).toBe("__proto__");
+  });
 });

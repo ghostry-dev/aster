@@ -27,11 +27,24 @@ const every = grammar()
       repeat(literal("!"), { min: 2 }),
     ]),
   )
-  .define("other", ({ sign, digit }) => except(sign, digit))
-  .compose();
+  .compose("other", ({ sign, digit }) => except(sign, digit));
 
-test("a grammar survives a JSON round trip unchanged", () => {
-  expect(JSON.parse(JSON.stringify(every))).toStrictEqual(every);
+test("a grammar survives a JSON round trip as its definitions and entry", () => {
+  const data: unknown = JSON.parse(JSON.stringify(every));
+  expect(data).toStrictEqual({
+    definitions: every.definitions,
+    entry: "other",
+  });
+  expect(data).toStrictEqual(every);
+});
+
+test("a grammar without an entry rule round trips as its definitions", () => {
+  const vocabulary = grammar()
+    .define("a", () => literal("a"))
+    .compose();
+  expect(JSON.parse(JSON.stringify(vocabulary))).toStrictEqual({
+    definitions: vocabulary.definitions,
+  });
 });
 
 test("an unbounded repetition omits max rather than holding undefined", () => {
@@ -71,7 +84,7 @@ test("subexpressions lists direct children in order, never a reference target", 
 
 test("rules are in definition order, so references only point backward", () => {
   const seen = new Set<string>();
-  for (const rule of every.rules) {
+  for (const rule of every.definitions) {
     const pending: Expr[] = [rule.body];
     for (let expr = pending.pop(); expr !== undefined; expr = pending.pop()) {
       if (expr.kind === "reference") expect(seen.has(expr.name)).toBe(true);

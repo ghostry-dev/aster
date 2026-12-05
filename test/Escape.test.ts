@@ -67,7 +67,7 @@ describe("outside a class", () => {
       const composed = grammar()
         .define("char", () => literal(text))
         .compose();
-      for (const regex of compileAll(toPattern(composed, "char"))) {
+      for (const regex of compileAll(toPattern(composed.rules.char))) {
         expect([point, regex.test(text)]).toEqual([point, true]);
         expect([point, regex.test(OUTSIDER)]).toEqual([point, false]);
         expect([point, regex.test(text + text)]).toEqual([point, false]);
@@ -82,7 +82,7 @@ describe("outside a class", () => {
     const composed = grammar()
       .define("all", () => literal(text))
       .compose();
-    for (const regex of compileAll(toPattern(composed, "all"))) {
+    for (const regex of compileAll(toPattern(composed.rules.all))) {
       expect(regex.test(text)).toBe(true);
       expect(regex.test(text.slice(1))).toBe(false);
     }
@@ -109,7 +109,7 @@ describe("inside a class", () => {
           .define("notSpan", () => except(range(a, b)))
           .compose();
 
-        for (const regex of compileAll(toPattern(composed, "pair"))) {
+        for (const regex of compileAll(toPattern(composed.rules.pair))) {
           expect([low, high, regex.test(a), regex.test(b)]).toEqual([
             low,
             high,
@@ -118,7 +118,7 @@ describe("inside a class", () => {
           ]);
           expect(regex.test(OUTSIDER)).toBe(false);
         }
-        for (const regex of compileAll(toPattern(composed, "span"))) {
+        for (const regex of compileAll(toPattern(composed.rules.span))) {
           expect([low, high, regex.test(a), regex.test(b)]).toEqual([
             low,
             high,
@@ -129,7 +129,7 @@ describe("inside a class", () => {
           expect(regex.test(OUTSIDER)).toBe(false);
         }
         for (const rule of ["notPair", "notSpan"] as const)
-          for (const regex of compileAll(toPattern(composed, rule))) {
+          for (const regex of compileAll(toPattern(composed.rules[rule]))) {
             expect([low, high, regex.test(a), regex.test(b)]).toEqual([
               low,
               high,
@@ -154,7 +154,7 @@ describe("inside a class", () => {
         ),
       )
       .compose();
-    for (const regex of compileAll(toPattern(composed, "all"))) {
+    for (const regex of compileAll(toPattern(composed.rules.all))) {
       for (const text of texts) expect(regex.test(text)).toBe(true);
       expect(regex.test(OUTSIDER)).toBe(false);
     }
@@ -168,7 +168,7 @@ describe("inside a class", () => {
         except(attest.definitely(first, "first exclusion"), ...rest),
       )
       .compose();
-    for (const regex of compileAll(toPattern(composed, "none"))) {
+    for (const regex of compileAll(toPattern(composed.rules.none))) {
       for (const text of texts) expect(regex.test(text)).toBe(false);
       expect(regex.test(OUTSIDER)).toBe(true);
     }

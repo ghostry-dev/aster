@@ -1,7 +1,7 @@
 import type { Anchors } from "#internal/Emit";
 import { escapeInside, escapeOutside } from "#internal/Escape";
 import { fold } from "#internal/Walk";
-import type { Grammar, Node } from "@ghostry/aster";
+import type { GrammarData, Node } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
 import type { Random } from "./random.ts";
 
@@ -41,7 +41,7 @@ const EXCEPTED = ["€", "𝄞", "\u{10FFFF}"];
  * every walk in this repository.
  */
 export function randomGrammar(random: Random): {
-  readonly grammar: Grammar;
+  readonly grammar: GrammarData;
   readonly alphabet: readonly string[];
 } {
   const alphabet = [...BASE];
@@ -146,7 +146,7 @@ export function randomGrammar(random: Random): {
     )
       characters.push(`r${index}`);
   }
-  return { grammar: { rules }, alphabet };
+  return { grammar: { definitions: rules }, alphabet };
 }
 
 function randomRange(random: Random, alphabet: readonly string[]): Expr {
@@ -191,7 +191,7 @@ function character(
  * expanded. The JS engine computes every complement, so this shares nothing
  * with the emitter's merging but the escaper.
  */
-export function classOf(grammar: Grammar, expr: Expr): string {
+export function classOf(grammar: GrammarData, expr: Expr): string {
   const lookup = bodies(grammar);
   const out: string[] = [];
   const pending: (Expr | string)[] = [expr];
@@ -234,8 +234,8 @@ export function classOf(grammar: Grammar, expr: Expr): string {
 /**
  * The body of every rule, by name.
  */
-function bodies(grammar: Grammar): ReadonlyMap<string, Expr> {
-  return new Map(grammar.rules.map(({ name, body }) => [name, body]));
+function bodies(grammar: GrammarData): ReadonlyMap<string, Expr> {
+  return new Map(grammar.definitions.map(({ name, body }) => [name, body]));
 }
 
 /**
@@ -245,7 +245,7 @@ function bodies(grammar: Grammar): ReadonlyMap<string, Expr> {
  * likely member.
  */
 export function sample(
-  grammar: Grammar,
+  grammar: GrammarData,
   rule: string,
   random: Random,
   limit = 16,
@@ -312,10 +312,10 @@ export function sample(
  * are inlined: itself plus everything below it. Rules are folded in definition
  * order, so a reference reads its rule's size, already computed.
  */
-function sizes(grammar: Grammar): ReadonlyMap<Expr, number> {
+function sizes(grammar: GrammarData): ReadonlyMap<Expr, number> {
   const known = new Map<Expr, number>();
   const rules = new Map<string, number>();
-  for (const { name, body } of grammar.rules) {
+  for (const { name, body } of grammar.definitions) {
     rules.set(
       name,
       fold<number>(
@@ -358,7 +358,7 @@ export type Spans = readonly (readonly [number, number] | undefined)[];
  * occurrences. `anchors` pins the ends as `toPattern` would.
  */
 export function capturing(
-  grammar: Grammar,
+  grammar: GrammarData,
   rule: string,
   anchors: Anchors = { start: true, end: true },
 ): RegExp {
@@ -459,7 +459,7 @@ export function captured(regex: RegExp, input: string): Spans | undefined {
  * body, as JS resets captures at the start of every iteration.
  */
 export function derived(
-  grammar: Grammar,
+  grammar: GrammarData,
   rule: string,
   node: Node<string, unknown>,
 ): Spans {
@@ -569,9 +569,9 @@ export function derived(
  * the same strings with the same derivations, and its AST is the original's
  * with those nodes' `{ alternative, value }` records replaced by their values.
  */
-export function unionTwin(grammar: Grammar, random: Random): Grammar {
+export function unionTwin(grammar: GrammarData, random: Random): GrammarData {
   return {
-    rules: grammar.rules.map(({ name, body }) => ({
+    definitions: grammar.definitions.map(({ name, body }) => ({
       name,
       body: fold<Expr>(
         body,
@@ -635,7 +635,7 @@ export function plain(node: Node<string, unknown>): unknown {
  * original's record says which of the twin's alternatives to walk on.
  */
 export function untagged(
-  twin: Grammar,
+  twin: GrammarData,
   rule: string,
   tagged: Node<string, unknown>,
 ): unknown {

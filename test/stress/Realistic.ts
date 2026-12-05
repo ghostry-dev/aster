@@ -185,7 +185,7 @@ export const realistic = grammar()
   .define("message", ({ word, space }) =>
     optional(sequence([word, zeroOrMore(sequence([space, word]))])),
   )
-  .define(
+  .compose(
     "logLine",
     ({ timestamp, space, level, ipv4, uri, semver, fields, message }) =>
       sequence([
@@ -202,8 +202,7 @@ export const realistic = grammar()
         literal(" -- "),
         message,
       ]),
-  )
-  .compose();
+  );
 
 type Realistic = typeof realistic;
 
@@ -212,14 +211,16 @@ type Realistic = typeof realistic;
  * all names resolves each property, so the budget measures what a consumer who
  * uses every rule's AST would pay.
  */
-type Every = { [K in RuleNames<Realistic>]: AstOf<Realistic, K>["children"] };
+type Every = {
+  [K in RuleNames<Realistic>]: AstOf<Realistic["rules"][K]>["children"];
+};
 export type AllChildren = Every[RuleNames<Realistic>];
 
 /**
  * What a consumer actually writes: reading deep into one node. Each access
  * makes the checker resolve the children at that level.
  */
-export function deepRead(line: AstOf<Realistic, "logLine">): string {
+export function deepRead(line: AstOf<Realistic>): string {
   const [timestamp, , level, , ipv4, , uri, , semver] = line.children;
   const hour = timestamp.children[2].children[0].children[0].children[0];
   const octet = ipv4.children[0].children;

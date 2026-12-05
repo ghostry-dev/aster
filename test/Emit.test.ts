@@ -12,13 +12,14 @@ import {
   sequence,
   union,
   zeroOrMore,
-  type Grammar,
+  type GrammarData,
   type PatternOptions,
   type RuleNames,
 } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
 import { attest, describe, expect, test } from "./index.ts";
 import { deep } from "./fixtures/deep.ts";
+import { enter } from "./fixtures/entry.ts";
 import { realistic } from "./stress/Realistic.ts";
 
 /**
@@ -86,32 +87,34 @@ describe("pattern shape", () => {
   ];
 
   test.each(cases)("%s → %s", ({ row: [rule, expected] }) => {
-    expect(toPattern(shapes, rule)).toBe(expected);
+    expect(toPattern(shapes.rules[rule])).toBe(expected);
   });
 
   test("anchored: false leaves the pattern bare", () => {
-    expect(toPattern(shapes, "word", { anchored: false })).toBe("cat|dog");
-    expect(toPattern(shapes, "digit", { anchored: false })).toBe("[0-9]");
-    expect(toPattern(shapes, "blank", { anchored: false })).toBe("");
+    expect(toPattern(shapes.rules.word, { anchored: false })).toBe("cat|dog");
+    expect(toPattern(shapes.rules.digit, { anchored: false })).toBe("[0-9]");
+    expect(toPattern(shapes.rules.blank, { anchored: false })).toBe("");
   });
 
   test("an unanchored regex finds a match inside a longer string", () => {
-    const regex = toRegExp(shapes, "dotted", { anchored: false });
+    const regex = toRegExp(shapes.rules.dotted, { anchored: false });
     expect(regex.exec("a dog.7 here")?.[0]).toBe("dog.7");
-    expect(toRegExp(shapes, "dotted").test("a dog.7 here")).toBe(false);
+    expect(toRegExp(shapes.rules.dotted).test("a dog.7 here")).toBe(false);
   });
 
   test('"start" and "end" pin one end, grouping a top-level alternation', () => {
-    expect(toPattern(shapes, "word", { anchored: "start" })).toBe(
+    expect(toPattern(shapes.rules.word, { anchored: "start" })).toBe(
       "^(?:cat|dog)",
     );
-    expect(toPattern(shapes, "word", { anchored: "end" })).toBe("(?:cat|dog)$");
-    expect(toPattern(shapes, "digit", { anchored: "start" })).toBe("^[0-9]");
-    expect(toPattern(shapes, "digit", { anchored: "end" })).toBe("[0-9]$");
-    expect(toPattern(shapes, "blank", { anchored: "start" })).toBe("^");
-    expect(toPattern(shapes, "blank", { anchored: "end" })).toBe("$");
-    expect(toPattern(shapes, "word", { anchored: true })).toBe(
-      toPattern(shapes, "word"),
+    expect(toPattern(shapes.rules.word, { anchored: "end" })).toBe(
+      "(?:cat|dog)$",
+    );
+    expect(toPattern(shapes.rules.digit, { anchored: "start" })).toBe("^[0-9]");
+    expect(toPattern(shapes.rules.digit, { anchored: "end" })).toBe("[0-9]$");
+    expect(toPattern(shapes.rules.blank, { anchored: "start" })).toBe("^");
+    expect(toPattern(shapes.rules.blank, { anchored: "end" })).toBe("$");
+    expect(toPattern(shapes.rules.word, { anchored: true })).toBe(
+      toPattern(shapes.rules.word),
     );
   });
 
@@ -137,7 +140,7 @@ describe("pattern shape", () => {
   test.each(pinned)(
     "anchored: %p, dotted on %p is %p",
     ({ row: [anchored, input, expected] }) => {
-      const source = toPattern(shapes, "dotted", { anchored });
+      const source = toPattern(shapes.rules.dotted, { anchored });
       for (const flags of ["v", "u"])
         expect(new RegExp(source, flags).test(input)).toBe(expected);
     },
@@ -148,13 +151,13 @@ describe("pattern shape", () => {
     ({ row }) => {
       for (const call of [
         // @ts-expect-error not an anchoring
-        () => toPattern(shapes, "word", { anchored: row }),
+        () => toPattern(shapes.rules.word, { anchored: row }),
         // @ts-expect-error not an anchoring
-        () => toRegExp(shapes, "word", { anchored: row }),
+        () => toRegExp(shapes.rules.word, { anchored: row }),
         // @ts-expect-error not an anchoring
-        () => initialize().analyze(shapes, "word", { anchored: row }),
+        () => initialize().analyze(shapes.rules.word, { anchored: row }),
         // @ts-expect-error not an anchoring
-        () => initialize().toParser(shapes, "word", { anchored: row }),
+        () => initialize().toParser(shapes.rules.word, { anchored: row }),
       ]) {
         const error = attest.throws(AsterError.InvalidOptionError, call);
         expect(error.name).toBe("@ghostry/aster:InvalidOptionError");
@@ -167,10 +170,19 @@ describe("pattern shape", () => {
     },
   );
 
+  test("a grammar is read at its entry rule", () => {
+    const date = grammar()
+      .define("digit", () => range("0", "9"))
+      .compose("date", ({ digit }) => sequence([digit, literal("-"), digit]));
+    expect(toPattern(date)).toBe("^[0-9]-[0-9]$");
+    expect(toPattern(date.rules.digit)).toBe("^[0-9]$");
+    expect(toPattern(date, { anchored: false })).toBe("[0-9]-[0-9]");
+  });
+
   test("toRegExp compiles the same source with the v flag", () => {
-    const regex = toRegExp(shapes, "hex");
+    const regex = toRegExp(shapes.rules.hex);
     expect(regex.flags).toBe("v");
-    expect(regex.source).toBe(toPattern(shapes, "hex"));
+    expect(regex.source).toBe(toPattern(shapes.rules.hex));
   });
 });
 
@@ -207,18 +219,25 @@ describe("the realistic grammar", () => {
   ];
 
   test.each(accepts)("%s accepts %p", ({ row: [rule, input] }) => {
-    expect(toRegExp(realistic, rule).test(input)).toBe(true);
-    expect(new RegExp(toPattern(realistic, rule), "u").test(input)).toBe(true);
+    expect(toRegExp(realistic.rules[rule]).test(input)).toBe(true);
+    expect(new RegExp(toPattern(realistic.rules[rule]), "u").test(input)).toBe(
+      true,
+    );
   });
 
   test.each(rejects)("%s rejects %p", ({ row: [rule, input] }) => {
-    expect(toRegExp(realistic, rule).test(input)).toBe(false);
-    expect(new RegExp(toPattern(realistic, rule), "u").test(input)).toBe(false);
+    expect(toRegExp(realistic.rules[rule]).test(input)).toBe(false);
+    expect(new RegExp(toPattern(realistic.rules[rule]), "u").test(input)).toBe(
+      false,
+    );
   });
 
   test("no emitted pattern has a capturing group", () => {
-    for (const { name } of realistic.rules) {
-      const match = new RegExp(`${toPattern(realistic, name)}|`, "v").exec("");
+    for (const { name } of realistic.definitions) {
+      const match = new RegExp(
+        `${toPattern(realistic.rules[name])}|`,
+        "v",
+      ).exec("");
       expect([name, attest.definitely(match, name).length]).toEqual([name, 1]);
     }
   });
@@ -226,22 +245,44 @@ describe("the realistic grammar", () => {
 
 describe("grammars that arrive as data", () => {
   test("a JSON round trip emits the same pattern", () => {
-    const parsed = JSON.parse(JSON.stringify(realistic)) as Grammar;
-    expect(toPattern(parsed, "logLine")).toBe(toPattern(realistic, "logLine"));
+    const parsed = JSON.parse(JSON.stringify(realistic)) as GrammarData;
+    expect(toPattern(parsed)).toBe(toPattern(realistic));
+    expect(toPattern(enter(parsed, "uri"))).toBe(
+      toPattern(realistic.rules.uri),
+    );
   });
 
-  test("an unknown rule name throws UnknownRuleError", () => {
+  test("a grammar with no entry rule throws NoEntryRuleError", () => {
+    const data: GrammarData = { definitions: shapes.definitions };
+    const instance = initialize();
+    for (const call of [
+      () => instance.toPattern(data),
+      () => instance.toRegExp(data),
+      () => instance.toParser(data),
+      () => instance.analyze(data),
+    ]) {
+      const error = attest.throws(AsterError.NoEntryRuleError, call);
+      expect(error.name).toBe("@ghostry/aster:NoEntryRuleError");
+      expect(error.message).toBe(
+        "The grammar has no entry rule. Compose it with one, as "
+          + ".compose(name, build), or pass one of its rules, as "
+          + "grammar.rules.name.",
+      );
+    }
+  });
+
+  test("an entry that names no rule throws UnknownRuleError", () => {
     const error = attest.throws(AsterError.UnknownRuleError, () =>
-      // @ts-expect-error `nope` is not a rule of this grammar
-      toPattern(shapes, "nope"),
+      toPattern(enter(shapes, "nope")),
     );
     expect(error.name).toBe("@ghostry/aster:UnknownRuleError");
     expect(error.rule).toBe("nope");
   });
 
   test("an invalid rule is rejected as .define() would reject it", () => {
-    const broken: Grammar = {
-      rules: [
+    const broken: GrammarData = {
+      entry: "loop",
+      definitions: [
         { name: "a", body: { kind: "literal", value: "a" } },
         {
           name: "loop",
@@ -254,32 +295,32 @@ describe("grammars that arrive as data", () => {
       ],
     };
     const error = attest.throws(AsterError.NullableQuantifierError, () =>
-      toPattern(broken, "loop"),
+      toPattern(broken),
     );
     expect(error.rule).toBe("loop");
   });
 
   test("a duplicate name is rejected", () => {
-    const duplicated: Grammar = {
-      rules: [
+    const duplicated: GrammarData = {
+      entry: "b",
+      definitions: [
         { name: "a", body: { kind: "literal", value: "a" } },
         { name: "a", body: { kind: "literal", value: "b" } },
         { name: "b", body: { kind: "reference", name: "a" } },
       ],
     };
-    attest.throws(AsterError.DuplicateRuleError, () =>
-      toPattern(duplicated, "b"),
-    );
+    attest.throws(AsterError.DuplicateRuleError, () => toPattern(duplicated));
   });
 
-  test("rules after the one asked for are not read", () => {
-    const later: Grammar = {
-      rules: [
+  test("rules after the entry are not read", () => {
+    const later: GrammarData = {
+      entry: "a",
+      definitions: [
         { name: "a", body: { kind: "literal", value: "a" } },
         { name: "bad", body: { kind: "range", from: "z", to: "a" } },
       ],
     };
-    expect(toPattern(later, "a")).toBe("^a$");
+    expect(toPattern(later)).toBe("^a$");
   });
 });
 
@@ -318,7 +359,7 @@ describe("except", () => {
   ];
 
   test.each(cases)("%s → %s", ({ row: [rule, expected] }) => {
-    expect(toPattern(excepts, rule)).toBe(expected);
+    expect(toPattern(excepts.rules[rule])).toBe(expected);
   });
 
   const members: readonly (readonly [
@@ -339,7 +380,7 @@ describe("except", () => {
   test.each(members)(
     "%s accepts and rejects the same under v and u",
     ({ row: [rule, accepted, rejected] }) => {
-      const source = toPattern(excepts, rule);
+      const source = toPattern(excepts.rules[rule]);
       for (const regex of [new RegExp(source, "v"), new RegExp(source, "u")]) {
         for (const input of accepted)
           expect([input, regex.test(input)]).toEqual([input, true]);
@@ -356,7 +397,7 @@ describe("except", () => {
     const composed = grammar()
       .define("deep", () => body)
       .compose();
-    expect(toPattern(composed, "deep")).toBe("^a$");
+    expect(toPattern(composed.rules.deep)).toBe("^a$");
   });
 });
 
@@ -372,6 +413,6 @@ test("a body nested a hundred thousand levels deep emits", () => {
     .define("deep", () => body)
     .compose();
 
-  const pattern = toPattern(composed, "deep", { anchored: false });
+  const pattern = toPattern(composed.rules.deep, { anchored: false });
   expect(pattern).toBe(`${"x?".repeat(DEPTH)}ab`);
 });

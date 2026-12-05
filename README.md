@@ -52,16 +52,15 @@ const date = grammar()
   .define("digit", () => range("0", "9"))
   .define("year", ({ digit }) => sequence([digit, digit, digit, digit]))
   .define("month", ({ digit }) => sequence([digit, digit]))
-  .define("date", ({ year, month }) => sequence([year, literal("-"), month]))
-  .compose();
+  .compose("date", ({ year, month }) => sequence([year, literal("-"), month]));
 
-toPattern(date, "date"); // "^[0-9][0-9][0-9][0-9]-[0-9][0-9]$"
-toRegExp(date, "date").test("2026-11"); // true
+toPattern(date); // "^[0-9][0-9][0-9][0-9]-[0-9][0-9]$"
+toRegExp(date).test("2026-11"); // true
 
-type DateNode = AstOf<typeof date, "date">;
+type DateNode = AstOf<typeof date>;
 // Node<"date", readonly [Node<"year", …>, "-", Node<"month", …>]>
 
-const parse = toParser(date, "date");
+const parse = toParser(date);
 const result = parse("2026-11");
 if (result.ok) {
   const [year, , month] = result.node.children;
@@ -75,6 +74,8 @@ if (!failed.ok) {
   failed.span; // { start: 5, end: 6 }
 }
 ```
+
+`.compose("date", …)` builds the grammar's entry rule from the rules before it, and every function reads that rule. Every other rule is a grammar of its own, entered there: `toPattern(date.rules.year)` is `"^[0-9][0-9][0-9][0-9]$"`.
 
 The parser accepts exactly the strings the regex accepts, and where an input could be read more than one way, it returns the reading the regex would pick. Both take the same `anchored` option, so a parser can also find a match at the start or end of a longer string, or anywhere in it, still in linear time. Every loop iteration is kept, unlike a regex capture inside a loop. See the [docs site](https://docs.ghostry.dev/aster) for the full guide.
 
@@ -93,7 +94,7 @@ const version = grammar()
     ),
   )
   .define("tag", () => oneOrMore(union(ascii.lower, ascii.digit)))
-  .define("version", ({ number, tag }) =>
+  .compose("version", ({ number, tag }) =>
     sequence([
       number,
       literal("."),
@@ -102,10 +103,9 @@ const version = grammar()
       number,
       optional(sequence([literal("-"), tag])),
     ]),
-  )
-  .compose();
+  );
 
-toPattern(version, "version");
+toPattern(version);
 // "^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9a-z]+)?$"
 ```
 
@@ -118,11 +118,10 @@ A backtracking regex engine can take exponential time on a pattern that matches 
 ```ts
 const words = grammar()
   .define("word", () => oneOrMore(range("a", "z")))
-  .define("text", ({ word }) => zeroOrMore(either(word, literal(" "))))
-  .compose();
+  .compose("text", ({ word }) => zeroOrMore(either(word, literal(" "))));
 
-toRegExp(words, "text"); // throws VulnerablePatternError: exponential time, in rule "text"
-analyze(words, "text");
+toRegExp(words); // throws VulnerablePatternError: exponential time, in rule "text"
+analyze(words);
 // { complexity: "exponential", rule: "text", attack: { prefix: "a", pump: "aa", suffix: "!" }, exact: true }
 ```
 

@@ -31,15 +31,18 @@ type Text = typeof text;
 
 /** Every class contributes its characters, never an `{ alternative }` record. */
 export type UnicodeAssertions = [
-  Expect<Equal<AstOf<Text, "space">["children"], string>>,
-  Expect<
-    Equal<AstOf<Text, "end">["children"], "\n" | "\r" | "\u2028" | "\u2029">
-  >,
-  Expect<Equal<AstOf<Text, "any">["children"], string>>,
-  Expect<Equal<AstOf<Text, "word">["children"], readonly string[]>>,
+  Expect<Equal<AstOf<Text["rules"]["space"]>["children"], string>>,
   Expect<
     Equal<
-      AstOf<Text, "line">["children"],
+      AstOf<Text["rules"]["end"]>["children"],
+      "\n" | "\r" | "\u2028" | "\u2029"
+    >
+  >,
+  Expect<Equal<AstOf<Text["rules"]["any"]>["children"], string>>,
+  Expect<Equal<AstOf<Text["rules"]["word"]>["children"], readonly string[]>>,
+  Expect<
+    Equal<
+      AstOf<Text["rules"]["line"]>["children"],
       readonly [string, "\n" | "\r" | "\u2028" | "\u2029"]
     >
   >,

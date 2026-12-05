@@ -39,27 +39,30 @@ type Lexicon = typeof lexicon;
 export type AsciiAssertions = [
   Expect<
     Equal<
-      AstOf<Lexicon, "identifier">["children"],
+      AstOf<Lexicon["rules"]["identifier"]>["children"],
       readonly [string, readonly string[]]
     >
   >,
-  Expect<Equal<AstOf<Lexicon, "hex">, Node<"hex", string>>>,
+  Expect<Equal<AstOf<Lexicon["rules"]["hex"]>, Node<"hex", string>>>,
   Expect<
-    Equal<AstOf<Lexicon, "byte">["children"], readonly Node<"hex", string>[]>
+    Equal<
+      AstOf<Lexicon["rules"]["byte"]>["children"],
+      readonly Node<"hex", string>[]
+    >
   >,
   Expect<
     Equal<
-      AstOf<Lexicon, "gap">["children"],
+      AstOf<Lexicon["rules"]["gap"]>["children"],
       readonly ("\t" | "\n" | "\v" | "\f" | "\r" | " ")[]
     >
   >,
   Expect<
     Equal<
-      AstOf<Lexicon, "line">["children"],
+      AstOf<Lexicon["rules"]["line"]>["children"],
       readonly ["x", "\r\n" | "\n" | "\r"]
     >
   >,
-  Expect<Equal<AstOf<Lexicon, "indent">["children"], "\t" | " ">>,
+  Expect<Equal<AstOf<Lexicon["rules"]["indent"]>["children"], "\t" | " ">>,
 ];
 
 /**
@@ -70,17 +73,19 @@ export type AsciiAssertions = [
 export type CaselessAssertions = [
   Expect<
     Equal<
-      AstOf<Lexicon, "urn">["children"],
+      AstOf<Lexicon["rules"]["urn"]>["children"],
       readonly ["U" | "u", "R" | "r", "N" | "n", ":"]
     >
   >,
   Expect<
     Equal<
-      AstOf<Lexicon, "runs">["children"],
+      AstOf<Lexicon["rules"]["runs"]>["children"],
       readonly ["A" | "a", "😀--", "B" | "b"]
     >
   >,
-  Expect<Equal<AstOf<Lexicon, "kelvin">["children"], readonly ["\u212A"]>>,
-  Expect<Equal<AstOf<Lexicon, "nothing">["children"], readonly []>>,
-  Expect<Equal<AstOf<Lexicon, "wide">["children"], readonly string[]>>,
+  Expect<
+    Equal<AstOf<Lexicon["rules"]["kelvin"]>["children"], readonly ["\u212A"]>
+  >,
+  Expect<Equal<AstOf<Lexicon["rules"]["nothing"]>["children"], readonly []>>,
+  Expect<Equal<AstOf<Lexicon["rules"]["wide"]>["children"], readonly string[]>>,
 ];

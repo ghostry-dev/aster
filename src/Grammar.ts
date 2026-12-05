@@ -2,6 +2,7 @@ import { check, type Summary } from "./Check.ts";
 import { AsterError } from "./Error.ts";
 import type {
   Expr,
+  Grammar,
   GrammarBuilder,
   RuleDefinition,
   RuleRef,
@@ -11,7 +12,7 @@ import { fold } from "./Walk.ts";
 
 /**
  * Start a grammar. Rules are added with `.define()` and the grammar is finished
- * with `.compose()`.
+ * with `.compose()`, which can define its entry rule.
  *
  * Every builder is immutable: `.define()` returns a new builder and leaves the
  * one it was called on unchanged, so two chains branching from a shared prefix
@@ -32,26 +33,77 @@ function builder<$Rules extends RuleDefinition>(
   rules: readonly RuleDefinition[],
   summaries: ReadonlyMap<string, Summary>,
 ): GrammarBuilder<$Rules> {
+  /**
+   * Check a new rule against the rules so far and return the builder state with
+   * it added. Nothing is shared with this builder's state, so a rule that
+   * throws leaves the builder as it was.
+   */
+  const add = (name: string, build: (rules: Vocabulary<$Rules>) => Expr) => {
+    if (summaries.has(name)) throw new AsterError.DuplicateRuleError(name);
+    const body: Expr = build(references(rules) as Vocabulary<$Rules>);
+    const summary = check(name, body, summaries);
+    const definition: RuleDefinition = Object.freeze({
+      name,
+      body: freeze(body),
+    });
+    return {
+      rules: [...rules, definition],
+      summaries: new Map(summaries).set(name, summary),
+    };
+  };
   return {
-    define(name, build) {
-      if (summaries.has(name)) throw new AsterError.DuplicateRuleError(name);
-      const body: Expr = build(references(rules) as Vocabulary<$Rules>);
-      const summary = check(name, body, summaries);
-      const definition: RuleDefinition = Object.freeze({
-        name,
-        body: freeze(body),
-      });
-      return builder(
-        [...rules, definition],
-        new Map(summaries).set(name, summary),
-      );
+    define(name: string, build: (rules: Vocabulary<$Rules>) => Expr) {
+      const next = add(name, build);
+      return builder(next.rules, next.summaries);
     },
-    compose() {
-      return Object.freeze({
-        rules: Object.freeze(rules.slice()) as readonly $Rules[],
-      });
+    compose(
+      ...entry: [] | [name: string, build: (rules: Vocabulary<$Rules>) => Expr]
+    ) {
+      if (entry.length === 0) return composed(rules, undefined);
+      const [name, build] = entry;
+      return composed(add(name, build).rules, name);
     },
-  } satisfies GrammarBuilder<$Rules>;
+  } as GrammarBuilder<$Rules>;
+}
+
+/**
+ * Finish a grammar: the frozen definitions, and a grammar entered at each rule,
+ * all sharing them and one `rules` record. A grammar with an entry rule is that
+ * rule's own entry in `rules`, so `grammar.rules[grammar.entry] === grammar`.
+ *
+ * `rules` has no prototype, so a name that is not a rule reads as `undefined`
+ * rather than as an `Object.prototype` member, and is added with
+ * `defineProperty`, so a rule named `__proto__` is an own key. On each grammar
+ * it is a non-enumerable property: every grammar in it holds `rules` again, so
+ * `JSON.stringify` would otherwise meet a cycle.
+ */
+function composed(
+  definitions: readonly RuleDefinition[],
+  entry: string | undefined,
+): Grammar {
+  const frozen = Object.freeze(definitions.slice());
+  const rules: Record<string, Grammar> = Object.create(null);
+  const enter = (name: string | undefined): Grammar => {
+    const data =
+      name === undefined
+        ? { definitions: frozen }
+        : { definitions: frozen, entry: name };
+    return Object.freeze(
+      Object.defineProperty(data, "rules", { value: rules }),
+    ) as Grammar;
+  };
+  let found: Grammar | undefined;
+  for (const { name } of frozen) {
+    const entered = enter(name);
+    if (name === entry) found = entered;
+    Object.defineProperty(rules, name, { value: entered, enumerable: true });
+  }
+  Object.freeze(rules);
+  if (entry === undefined) return enter(undefined);
+  if (found === undefined) {
+    throw new AsterError.InternalError(`no rule ${entry} to enter at`);
+  }
+  return found;
 }
 
 /**

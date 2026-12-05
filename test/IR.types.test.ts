@@ -79,9 +79,9 @@ const bounded = grammar()
 export type RepeatAssertions = [
   Expect<
     Equal<
-      AstOf<typeof bounded, "triple">["children"],
+      AstOf<typeof bounded.rules.triple>["children"],
       readonly Node<"digit", string>[]
     >
   >,
-  Expect<Equal<AstOf<typeof bounded, "bangs">["children"], readonly "!"[]>>,
+  Expect<Equal<AstOf<typeof bounded.rules.bangs>["children"], readonly "!"[]>>,
 ];

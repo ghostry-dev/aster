@@ -82,9 +82,9 @@ describe("membership", () => {
     "%s accepts exactly its set",
     ({ row: [name, reference] }) => {
       const composed = alone(ascii[name]);
-      const regex = toRegExp(composed, "class");
-      const unicode = new RegExp(toPattern(composed, "class"), "u");
-      const parse = toParser(composed, "class");
+      const regex = toRegExp(composed.rules.class);
+      const unicode = new RegExp(toPattern(composed.rules.class), "u");
+      const parse = toParser(composed.rules.class);
       for (const input of inputs) {
         const expected = reference.test(input);
         expect([input, regex.test(input)]).toEqual([input, expected]);
@@ -98,8 +98,8 @@ describe("membership", () => {
 
   test("newline accepts each line ending once", () => {
     const composed = alone(ascii.newline);
-    const regex = toRegExp(composed, "class");
-    const parse = toParser(composed, "class");
+    const regex = toRegExp(composed.rules.class);
+    const parse = toParser(composed.rules.class);
     for (const input of ["\r\n", "\n", "\r"]) {
       expect(regex.test(input)).toBe(true);
       const result = parse(input);
@@ -115,7 +115,7 @@ describe("membership", () => {
     const composed = grammar()
       .define("breaks", () => oneOrMore(ascii.newline))
       .compose();
-    const parse = toParser(composed, "breaks");
+    const parse = toParser(composed.rules.breaks);
     const children = (input: string) => {
       const result = parse(input);
       return result.ok ? result.node.children : result.message;
@@ -129,12 +129,12 @@ describe("membership", () => {
 describe("patterns", () => {
   test.each(classes)("%s", ({ row: [name, , expected] }) => {
     const composed = alone(ascii[name]);
-    expect(toPattern(composed, "class")).toBe(expected);
+    expect(toPattern(composed.rules.class)).toBe(expected);
     expect(() => new RegExp(expected, "u")).not.toThrow();
   });
 
   test("newline", () => {
-    expect(toPattern(alone(ascii.newline), "class")).toBe(
+    expect(toPattern(alone(ascii.newline).rules.class)).toBe(
       "^(?:\\r\\n|\\n|\\r)$",
     );
   });
@@ -143,7 +143,7 @@ describe("patterns", () => {
     const composed = alone(
       oneOrMore(union(ascii.letter, ascii.digit, literal("-"))),
     );
-    expect(toPattern(composed, "class")).toBe("^[\\-0-9A-Za-z]+$");
+    expect(toPattern(composed.rules.class)).toBe("^[\\-0-9A-Za-z]+$");
   });
 });
 
@@ -154,7 +154,7 @@ describe("in a grammar", () => {
         sequence([literal("#"), repeat(ascii.hexDigit, 6)]),
       )
       .compose();
-    const parse = toParser(composed, "color");
+    const parse = toParser(composed.rules.color);
     const result = parse("#00ff00");
     expect(result.ok && result.node.children).toEqual([
       "#",
@@ -171,7 +171,7 @@ describe("in a grammar", () => {
       .define("hex", () => ascii.hexDigit)
       .define("color", ({ hex }) => sequence([literal("#"), repeat(hex, 6)]))
       .compose();
-    const failed = toParser(composed, "color")("#00fg00");
+    const failed = toParser(composed.rules.color)("#00fg00");
     expect(failed.ok || failed.message).toBe('Expected hex at 1:5, found "g".');
   });
 
@@ -188,14 +188,14 @@ describe("in a grammar", () => {
       .define("time", ({ pair }) => sequence([pair, literal(":"), pair]))
       .compose();
 
-    const day = toParser(date, "date")("2026-11");
+    const day = toParser(date.rules.date)("2026-11");
     expect(day.ok && day.node.children[0].children).toEqual([
       "2",
       "0",
       "2",
       "6",
     ]);
-    expect(toParser(time, "time")("09:30").ok).toBe(true);
+    expect(toParser(time.rules.time)("09:30").ok).toBe(true);
     expect(JSON.parse(JSON.stringify(date))).toStrictEqual(date);
   });
 
@@ -208,8 +208,10 @@ describe("in a grammar", () => {
         ]),
       )
       .compose();
-    expect(analyze(composed, "identifier")).toEqual({ complexity: "linear" });
-    expect(analyze(composed, "identifier", { anchored: false })).toEqual({
+    expect(analyze(composed.rules.identifier)).toEqual({
+      complexity: "linear",
+    });
+    expect(analyze(composed.rules.identifier, { anchored: false })).toEqual({
       complexity: "linear",
     });
   });
@@ -243,17 +245,17 @@ describe("caseless", () => {
 
   test("its pattern is one class per letter", () => {
     const composed = alone(ascii.caseless("urn:uuid:"));
-    expect(toPattern(composed, "class")).toBe(
+    expect(toPattern(composed.rules.class)).toBe(
       "^[Uu][Rr][Nn]:[Uu][Uu][Ii][Dd]:$",
     );
-    expect(analyze(composed, "class")).toEqual({ complexity: "linear" });
+    expect(analyze(composed.rules.class)).toEqual({ complexity: "linear" });
   });
 
   test("only ASCII letters fold, unlike the i flag under u", () => {
     const composed = alone(ascii.caseless("kiss-é"));
-    const regex = toRegExp(composed, "class");
-    const unicode = new RegExp(toPattern(composed, "class"), "u");
-    const parse = toParser(composed, "class");
+    const regex = toRegExp(composed.rules.class);
+    const unicode = new RegExp(toPattern(composed.rules.class), "u");
+    const parse = toParser(composed.rules.class);
     const accepted = ["kiss-é", "KISS-é", "kIsS-é", "Kiss-é"];
     const rejected = [
       "\u212Aiss-é",
@@ -278,10 +280,9 @@ describe("caseless", () => {
   });
 
   test("each letter contributes the case that matched", () => {
-    const result = toParser(
-      alone(ascii.caseless("urn:uuid:")),
-      "class",
-    )("URN:Uuid:");
+    const result = toParser(alone(ascii.caseless("urn:uuid:")).rules.class)(
+      "URN:Uuid:",
+    );
     expect(result.ok && result.node.children).toEqual([
       "U",
       "R",
@@ -296,7 +297,7 @@ describe("caseless", () => {
   });
 
   test("a failure expects both cases", () => {
-    const parse = toParser(alone(ascii.caseless("urn:uuid:")), "class");
+    const parse = toParser(alone(ascii.caseless("urn:uuid:")).rules.class);
     const letter = parse("urx:uuid:");
     expect(letter.ok || letter.message).toBe(
       'Expected [Nn] at 1:3, found "x".',

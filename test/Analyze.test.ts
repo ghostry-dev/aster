@@ -13,7 +13,7 @@ import {
   zeroOrMore,
   type Analysis,
   type Attack,
-  type Grammar,
+  type GrammarData,
   type PatternOptions,
   type RuleNames,
 } from "@ghostry/aster";
@@ -21,6 +21,7 @@ import type { Expr } from "@ghostry/aster/unstable-ir";
 import { checkSync } from "recheck";
 import { attest, describe, expect, test } from "./index.ts";
 import { deep } from "./fixtures/deep.ts";
+import { enter } from "./fixtures/entry.ts";
 import { realistic } from "./stress/Realistic.ts";
 
 /**
@@ -187,7 +188,7 @@ describe("verdicts", () => {
   ];
 
   test.each(cases)("%s is %s", ({ row: [rule, complexity, degree, where] }) => {
-    const found = analyze(shapes, rule);
+    const found = analyze(shapes.rules[rule]);
     expect(found.complexity).toBe(complexity);
     if (found.complexity === "linear") return;
     expect(found.rule).toBe(where);
@@ -219,7 +220,7 @@ describe("verdicts", () => {
   test.each(searches)(
     "as a search, %s is %s",
     ({ row: [rule, complexity, degree] }) => {
-      const found = analyze(shapes, rule, { anchored: false });
+      const found = analyze(shapes.rules[rule], { anchored: false });
       expect(found.complexity).toBe(complexity);
       if (found.complexity === "linear") return;
       expect(found.exact).toBe(true);
@@ -256,7 +257,7 @@ describe("verdicts", () => {
   test.each(pinned)(
     "anchored: %p, %s is %s",
     ({ row: [rule, anchored, complexity, degree] }) => {
-      const found = analyze(shapes, rule, { anchored });
+      const found = analyze(shapes.rules[rule], { anchored });
       expect(found.complexity).toBe(complexity);
       if (found.complexity === "linear") return;
       expect(found.exact).toBe(true);
@@ -265,8 +266,10 @@ describe("verdicts", () => {
   );
 
   test("every rule of the realistic grammar is linear", () => {
-    const slow = realistic.rules
-      .filter(({ name }) => analyze(realistic, name).complexity !== "linear")
+    const slow = realistic.definitions
+      .filter(
+        ({ name }) => analyze(realistic.rules[name]).complexity !== "linear",
+      )
       .map(({ name }) => name);
     expect(slow).toEqual([]);
   });
@@ -300,7 +303,7 @@ function slowsAt(
  */
 describe("attacks", () => {
   const vulnerable = (rule: Shape, anchored: Anchored = true): Attack => {
-    const found = analyze(shapes, rule, { anchored });
+    const found = analyze(shapes.rules[rule], { anchored });
     if (found.complexity === "linear") throw new Error(`${rule} is linear`);
     return found.attack;
   };
@@ -314,9 +317,9 @@ describe("attacks", () => {
     "anything",
   ] as const)("%s is exponential in the engine", ({ row: rule }) => {
     const attack = vulnerable(rule);
-    const regex = toRegExp(shapes, rule);
+    const regex = toRegExp(shapes.rules[rule]);
     expect(slowsAt(regex, attack, (n) => n + 1, 60)).toBeDefined();
-    const parse = toParser(shapes, rule);
+    const parse = toParser(shapes.rules[rule]);
     const started = performance.now();
     parse(attack.prefix + attack.pump.repeat(10_000) + attack.suffix);
     expect(performance.now() - started).toBeLessThan(1_000);
@@ -325,47 +328,47 @@ describe("attacks", () => {
   test("twoLoops is superlinear in the engine", () => {
     const attack = vulnerable("twoLoops");
     expect(
-      slowsAt(toRegExp(shapes, "twoLoops"), attack, (n) => n * 2, 1 << 20),
+      slowsAt(toRegExp(shapes.rules.twoLoops), attack, (n) => n * 2, 1 << 20),
     ).toBeDefined();
   });
 
   test("as a search, early is exponential in the engine", () => {
     const attack = vulnerable("early", false);
-    const regex = toRegExp(shapes, "early", { anchored: false });
+    const regex = toRegExp(shapes.rules.early, { anchored: false });
     expect(slowsAt(regex, attack, (n) => n + 1, 60)).toBeDefined();
   });
 
   test("as a search, retried is superlinear in the engine", () => {
     const attack = vulnerable("retried", false);
-    const regex = toRegExp(shapes, "retried", { anchored: false });
+    const regex = toRegExp(shapes.rules.retried, { anchored: false });
     expect(slowsAt(regex, attack, (n) => n * 2, 1 << 20)).toBeDefined();
   });
 
   test("as a search, anchoredTail is superlinear in the engine", () => {
     const attack = vulnerable("anchoredTail", false);
-    const regex = toRegExp(shapes, "anchoredTail", { anchored: false });
+    const regex = toRegExp(shapes.rules.anchoredTail, { anchored: false });
     expect(slowsAt(regex, attack, (n) => n * 2, 1 << 20)).toBeDefined();
   });
 
   test('anchored: "start", early is exponential in the engine', () => {
     const attack = vulnerable("early", "start");
-    const regex = toRegExp(shapes, "early", { anchored: "start" });
+    const regex = toRegExp(shapes.rules.early, { anchored: "start" });
     expect(slowsAt(regex, attack, (n) => n + 1, 60)).toBeDefined();
   });
 
   test('anchored: "end", letters is superlinear in the engine', () => {
     const attack = vulnerable("letters", "end");
-    const regex = toRegExp(shapes, "letters", { anchored: "end" });
+    const regex = toRegExp(shapes.rules.letters, { anchored: "end" });
     expect(slowsAt(regex, attack, (n) => n * 2, 1 << 20)).toBeDefined();
     expect(
-      slowsAt(toRegExp(shapes, "letters"), attack, (n) => n * 2, 1 << 20),
+      slowsAt(toRegExp(shapes.rules.letters), attack, (n) => n * 2, 1 << 20),
     ).toBeUndefined();
   });
 
   test("a linear pattern does not slow on the same input", () => {
     const attack = vulnerable("twoLoops");
     expect(
-      slowsAt(toRegExp(shapes, "letters"), attack, (n) => n * 2, 1 << 20),
+      slowsAt(toRegExp(shapes.rules.letters), attack, (n) => n * 2, 1 << 20),
     ).toBeUndefined();
   });
 });
@@ -390,13 +393,13 @@ describe("agreement with recheck", () => {
    * no answer.
    */
   const compare = (
-    grammar: Grammar,
+    grammar: GrammarData,
     rule: string,
     anchored: Anchored,
     instance = initialize({ allowedComplexity: "exponential" }),
   ) => {
-    const mine: Analysis = instance.analyze(grammar, rule, { anchored });
-    const pattern = toPattern(grammar, rule, { anchored });
+    const mine: Analysis = instance.analyze(enter(grammar, rule), { anchored });
+    const pattern = toPattern(enter(grammar, rule), { anchored });
     const theirs = checkSync(pattern, "u", { checker: "automaton" });
     if (theirs.status === "unknown") return undefined;
     return {
@@ -423,7 +426,7 @@ describe("agreement with recheck", () => {
   test.each([true, false, "start", "end"] as const)(
     "anchored: %p, every shape agrees",
     ({ row }) => {
-      const results = shapes.rules.map(({ name }) =>
+      const results = shapes.definitions.map(({ name }) =>
         compare(shapes, name, row),
       );
       expect(results.filter(differs)).toEqual([]);
@@ -431,8 +434,8 @@ describe("agreement with recheck", () => {
   );
 
   test("the realistic grammar's shorter rules agree, however anchored", () => {
-    const results = realistic.rules
-      .filter(({ name }) => toPattern(realistic, name).length < 200)
+    const results = realistic.definitions
+      .filter(({ name }) => toPattern(realistic.rules[name]).length < 200)
       .flatMap(({ name }) =>
         ([true, false, "start", "end"] as const).map((anchored) =>
           compare(realistic, name, anchored),
@@ -449,7 +452,7 @@ describe("agreement with recheck", () => {
       allowedComplexity: "exponential",
       analysisBudget: 0,
     });
-    const results = shapes.rules.map(({ name }) =>
+    const results = shapes.definitions.map(({ name }) =>
       compare(shapes, name, false, sound),
     );
     expect(results.filter(unsound)).toEqual([]);
@@ -461,7 +464,7 @@ describe("allowedComplexity", () => {
   test("by default, any superlinear pattern throws", () => {
     const strict = initialize();
     const error = attest.throws(AsterError.VulnerablePatternError, () =>
-      strict.toPattern(shapes, "twoLoops"),
+      strict.toPattern(shapes.rules.twoLoops),
     );
     expect(error.name).toBe("@ghostry/aster:VulnerablePatternError");
     expect(error.rule).toBe("twoLoops");
@@ -472,14 +475,14 @@ describe("allowedComplexity", () => {
     expect(error.message).toContain('rule "twoLoops"');
     expect(error.message).toContain("toParser()");
     attest.throws(AsterError.VulnerablePatternError, () =>
-      strict.toRegExp(shapes, "nested"),
+      strict.toRegExp(shapes.rules.nested),
     );
-    expect(strict.toPattern(shapes, "letters")).toBe("^[a-z]+$");
+    expect(strict.toPattern(shapes.rules.letters)).toBe("^[a-z]+$");
   });
 
   test("the message names an inner rule where the ambiguity is", () => {
     const error = attest.throws(AsterError.VulnerablePatternError, () =>
-      initialize().toPattern(shapes, "line"),
+      initialize().toPattern(shapes.rules.line),
     );
     expect(error.message).toContain("exponential time");
     expect(error.message).toContain('in rule "words"');
@@ -487,30 +490,30 @@ describe("allowedComplexity", () => {
 
   test('"polynomial" allows polynomial patterns but not exponential ones', () => {
     const relaxed = initialize({ allowedComplexity: "polynomial" });
-    expect(relaxed.toPattern(shapes, "twoLoops")).toBe("^a*a*$");
+    expect(relaxed.toPattern(shapes.rules.twoLoops)).toBe("^a*a*$");
     attest.throws(AsterError.VulnerablePatternError, () =>
-      relaxed.toPattern(shapes, "nested"),
+      relaxed.toPattern(shapes.rules.nested),
     );
   });
 
   test('"exponential" allows everything, and analyze reports either way', () => {
     const open = initialize({ allowedComplexity: "exponential" });
-    expect(open.toPattern(shapes, "nested")).toBe("^(?:a+)+$");
-    expect(initialize().analyze(shapes, "nested").complexity).toBe(
+    expect(open.toPattern(shapes.rules.nested)).toBe("^(?:a+)+$");
+    expect(initialize().analyze(shapes.rules.nested).complexity).toBe(
       "exponential",
     );
   });
 
   test("a search is judged as a search", () => {
     const strict = initialize();
-    expect(strict.toPattern(shapes, "anchoredTail")).toBe("^a*b$");
+    expect(strict.toPattern(shapes.rules.anchoredTail)).toBe("^a*b$");
     attest.throws(AsterError.VulnerablePatternError, () =>
-      strict.toPattern(shapes, "anchoredTail", { anchored: false }),
+      strict.toPattern(shapes.rules.anchoredTail, { anchored: false }),
     );
   });
 
   test("the parser is available for every grammar", () => {
-    const parse = initialize().toParser(shapes, "nested");
+    const parse = initialize().toParser(shapes.rules.nested);
     expect(parse("aaa").ok).toBe(true);
   });
 
@@ -542,11 +545,11 @@ const blowup = (n: number) =>
 describe("analysisBudget", () => {
   test("past the default budget, the priority-free finding stands, quickly", () => {
     const started = performance.now();
-    const found = analyze(blowup(16), "blowup");
+    const found = analyze(blowup(16).rules.blowup);
     expect(performance.now() - started).toBeLessThan(2_000);
     expect(found).toMatchObject({ complexity: "exponential", exact: false });
     const error = attest.throws(AsterError.VulnerablePatternError, () =>
-      initialize().toPattern(blowup(16), "blowup"),
+      initialize().toPattern(blowup(16).rules.blowup),
     );
     expect(error.analysis.exact).toBe(false);
     expect(error.message).toContain("analysisBudget");
@@ -556,16 +559,16 @@ describe("analysisBudget", () => {
     const grammar = blowup(10);
     const small = initialize({ analysisBudget: 50_000 });
     const large = initialize({ analysisBudget: 200_000 });
-    expect(small.analyze(grammar, "blowup")).toMatchObject({ exact: false });
-    expect(large.analyze(grammar, "blowup")).toMatchObject({ exact: true });
+    expect(small.analyze(grammar.rules.blowup)).toMatchObject({ exact: false });
+    expect(large.analyze(grammar.rules.blowup)).toMatchObject({ exact: true });
     expect(
-      initialize({ analysisBudget: Infinity }).analyze(grammar, "blowup"),
+      initialize({ analysisBudget: Infinity }).analyze(grammar.rules.blowup),
     ).toMatchObject({ exact: true });
   });
 
   test("an exact finding's message does not mention the budget", () => {
     const error = attest.throws(AsterError.VulnerablePatternError, () =>
-      initialize().toPattern(shapes, "nested"),
+      initialize().toPattern(shapes.rules.nested),
     );
     expect(error.analysis.exact).toBe(true);
     expect(error.message).not.toContain("analysisBudget");
@@ -573,10 +576,10 @@ describe("analysisBudget", () => {
 
   test("0 skips the exact pass", () => {
     const sound = initialize({ analysisBudget: 0 });
-    expect(sound.analyze(shapes, "letters", { anchored: false })).toMatchObject(
-      { complexity: "polynomial", degree: 2, exact: false },
-    );
-    expect(analyze(shapes, "letters", { anchored: false }).complexity).toBe(
+    expect(
+      sound.analyze(shapes.rules.letters, { anchored: false }),
+    ).toMatchObject({ complexity: "polynomial", degree: 2, exact: false });
+    expect(analyze(shapes.rules.letters, { anchored: false }).complexity).toBe(
       "linear",
     );
   });
@@ -625,8 +628,21 @@ describe("analysisBudget", () => {
 describe("caching", () => {
   test("a composed grammar's analysis is computed once", () => {
     const instance = initialize();
-    expect(instance.analyze(shapes, "nested")).toBe(
-      instance.analyze(shapes, "nested"),
+    expect(instance.analyze(shapes.rules.nested)).toBe(
+      instance.analyze(shapes.rules.nested),
+    );
+  });
+
+  test("a grammar and its rules share analyses", () => {
+    const instance = initialize();
+    const composed = grammar()
+      .define("letter", () => range("a", "z"))
+      .compose("word", ({ letter }) => oneOrMore(letter));
+    expect(instance.analyze(composed)).toBe(
+      instance.analyze(composed.rules.word),
+    );
+    expect(instance.analyze(composed.rules.letter)).toBe(
+      instance.analyze(composed.rules.word.rules.letter),
     );
   });
 
@@ -635,14 +651,14 @@ describe("caching", () => {
     const composed = grammar()
       .define("rule", () => body)
       .compose();
-    expect(Object.isFrozen(composed.rules[0]?.body)).toBe(true);
+    expect(Object.isFrozen(composed.definitions[0]?.body)).toBe(true);
   });
 
   test("each anchoring is cached apart", () => {
     const instance = initialize({ allowedComplexity: "exponential" });
     const verdicts = () =>
       ([true, "start", "end", false] as const).map((anchored) => {
-        const found = instance.analyze(shapes, "twoLoops", { anchored });
+        const found = instance.analyze(shapes.rules.twoLoops, { anchored });
         return found.complexity === "polynomial"
           ? found.degree
           : found.complexity;
@@ -659,25 +675,26 @@ describe("caching", () => {
       .define("^$tail", tail)
       .compose();
     const instance = initialize();
-    expect(instance.analyze(composed, "tail").complexity).toBe("linear");
+    expect(instance.analyze(composed.rules.tail).complexity).toBe("linear");
     for (const anchored of [false, "end"] as const)
-      expect(instance.analyze(composed, "^tail", { anchored })).toMatchObject({
-        complexity: "polynomial",
-        degree: 2,
-      });
+      expect(
+        instance.analyze(composed.rules["^tail"], { anchored }),
+      ).toMatchObject({ complexity: "polynomial", degree: 2 });
     expect(
-      instance.analyze(composed, "^$tail", { anchored: "end" }),
+      instance.analyze(composed.rules["^$tail"], { anchored: "end" }),
     ).toMatchObject({ complexity: "polynomial", degree: 2 });
   });
 
   test("a grammar that arrived as data is analyzed every time", () => {
     const instance = initialize({ allowedComplexity: "exponential" });
-    const data = JSON.parse(JSON.stringify(shapes)) as Grammar;
-    expect(instance.analyze(data, "letters").complexity).toBe("linear");
-    const letters = data.rules.find(({ name }) => name === "letters");
+    const data = JSON.parse(JSON.stringify(shapes)) as GrammarData;
+    expect(instance.analyze(enter(data, "letters")).complexity).toBe("linear");
+    const letters = data.definitions.find(({ name }) => name === "letters");
     if (letters === undefined) throw new Error("no letters");
     Object.assign(letters, { body: oneOrMore(oneOrMore(range("a", "z"))) });
-    expect(instance.analyze(data, "letters").complexity).toBe("exponential");
+    expect(instance.analyze(enter(data, "letters")).complexity).toBe(
+      "exponential",
+    );
   });
 });
 
@@ -693,7 +710,7 @@ describe("size", () => {
     const composed = grammar()
       .define("deep", () => body)
       .compose();
-    expect(initialize().analyze(composed, "deep").complexity).toBe("linear");
+    expect(initialize().analyze(composed.rules.deep).complexity).toBe("linear");
   });
 
   test("so is one nested a hundred thousand groups deep", () => {
@@ -704,6 +721,8 @@ describe("size", () => {
     const composed = grammar()
       .define("nested", () => nested)
       .compose();
-    expect(initialize().analyze(composed, "nested").complexity).toBe("linear");
+    expect(initialize().analyze(composed.rules.nested).complexity).toBe(
+      "linear",
+    );
   });
 });

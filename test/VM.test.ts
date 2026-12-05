@@ -12,7 +12,7 @@ import {
   repeat,
   sequence,
   zeroOrMore,
-  type Grammar,
+  type GrammarData,
   type RuleNames,
 } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
@@ -109,7 +109,7 @@ describe("the VM picks the derivation backtracking picks", () => {
 
   test.each(ambiguous)("%s, on every string up to length 7", ({ row }) => {
     const [, body] = row;
-    const composed: Grammar = { rules: [{ name: "rule", body }] };
+    const composed: GrammarData = { definitions: [{ name: "rule", body }] };
     const program = compile(composed, "rule");
     for (const input of strings(["a", "b"], 7)) {
       expect([input, events(program, input)]).toEqual([
@@ -138,7 +138,7 @@ describe("the VM picks the derivation backtracking picks", () => {
   test.each(pinned)(
     "%s, %s, on every string over a, b, and c up to length 6",
     ({ row: [, , body, anchors] }) => {
-      const composed: Grammar = { rules: [{ name: "rule", body }] };
+      const composed: GrammarData = { definitions: [{ name: "rule", body }] };
       const program = compile(composed, "rule");
       for (const input of strings(["a", "b", "c"], 6)) {
         expect([input, events(program, input, anchors)]).toEqual([
@@ -154,8 +154,8 @@ describe("the VM picks the derivation backtracking picks", () => {
   );
 
   test("a search finds the earliest match, then the one preferred there", () => {
-    const composed: Grammar = {
-      rules: [
+    const composed: GrammarData = {
+      definitions: [
         {
           name: "rule",
           body: either(literal("a"), literal("ab"), literal("b")),
@@ -258,7 +258,7 @@ describe("membership agrees with the emitted regex", () => {
         )
         .compose();
       const program = compile(composed, "list");
-      const regex = toRegExp(composed, "list", { anchored });
+      const regex = toRegExp(composed.rules.list, { anchored });
       const anchors: Anchors = {
         start: anchored === true || anchored === "start",
         end: anchored === true || anchored === "end",

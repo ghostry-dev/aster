@@ -80,7 +80,7 @@ describe("repetition of an expression that can match nothing", () => {
       )
       .define("optionalOutside", () => optional(oneOrMore(literal("a"))))
       .compose();
-    expect(composed.rules).toHaveLength(7);
+    expect(composed.definitions).toHaveLength(7);
   });
 });
 
@@ -129,7 +129,7 @@ describe("optional of an expression that can match nothing", () => {
         optional(sequence([maybe, digit])),
       )
       .compose();
-    expect(composed.rules).toHaveLength(4);
+    expect(composed.definitions).toHaveLength(4);
   });
 });
 
@@ -139,7 +139,7 @@ describe("range", () => {
       .define("emoji", () => range("😀", "😏"))
       .define("same", () => range("a", "a"))
       .compose();
-    expect(composed.rules).toHaveLength(2);
+    expect(composed.definitions).toHaveLength(2);
   });
 
   const endpoints: readonly (readonly [string, string])[] = [
@@ -176,7 +176,7 @@ describe("repetition bounds", () => {
       .define("atLeast", () => repeat(literal("a"), { min: 2 }))
       .define("count", () => repeat(literal("a"), 3))
       .compose();
-    expect(composed.rules).toHaveLength(4);
+    expect(composed.definitions).toHaveLength(4);
   });
 
   const bounds: readonly (readonly [number, number | undefined])[] = [
@@ -233,7 +233,7 @@ describe("except", () => {
       .define("nested", ({ char }) => except(except(char), literal("x")))
       .define("astral", () => except(literal("😀"), literal("\uD800")))
       .compose();
-    expect(composed.rules).toHaveLength(9);
+    expect(composed.definitions).toHaveLength(9);
   });
 
   const characters: readonly (readonly [string, () => Expr])[] = [
@@ -299,7 +299,7 @@ describe("except", () => {
     const composed = base
       .define("run", () => oneOrMore(except(literal("a"))))
       .compose();
-    expect(composed.rules).toHaveLength(3);
+    expect(composed.definitions).toHaveLength(3);
   });
 });
 
@@ -389,7 +389,7 @@ test("a rejected definition leaves the builder usable", () => {
   const composed = base
     .define("loop", ({ digit }) => zeroOrMore(digit))
     .compose();
-  expect(composed.rules.map((rule) => rule.name)).toEqual([
+  expect(composed.definitions.map((rule) => rule.name)).toEqual([
     "digit",
     "maybe",
     "loop",
@@ -408,7 +408,7 @@ describe("deep nesting", () => {
     expect(
       grammar()
         .define("deep", () => body)
-        .compose().rules,
+        .compose().definitions,
     ).toHaveLength(1);
   });
 
@@ -418,7 +418,7 @@ describe("deep nesting", () => {
     expect(
       grammar()
         .define("deep", () => body)
-        .compose().rules,
+        .compose().definitions,
     ).toHaveLength(1);
   });
 

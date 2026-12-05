@@ -1,7 +1,8 @@
 /**
  * The `@ghostry/aster/unstable-ir` subpath: the introspection IR, for tools
- * that read a grammar's structure. `grammar.rules` is this IR already; this
- * module names its shape and gives walkers the one primitive they all need.
+ * that read a grammar's structure. A grammar's `definitions` and `entry` are
+ * this IR already, and all a JSON round trip of a grammar keeps; this module
+ * names their shape and gives walkers the one primitive they all need.
  *
  * Unstable until its shape is settled. Until then a kind or a field can change
  * in any release, which is why it lives on a subpath named for that and not on
@@ -18,9 +19,10 @@
  * 4. **Separate from compiled forms.** This is not the NFA or the regex AST; the
  *    compiler lowers it into those privately.
  *
- * `grammar.rules` is in definition order, which is also a topological order of
- * the reference graph: a rule only references rules before it. A per-rule pass
- * is one forward loop that reads results already computed for earlier rules.
+ * `grammar.definitions` is in definition order, which is also a topological
+ * order of the reference graph: a rule only references rules before it. A
+ * per-rule pass is one forward loop that reads results already computed for
+ * earlier rules.
  *
  * @module
  */
@@ -32,6 +34,7 @@ export type {
   Except,
   Expr,
   Grammar,
+  GrammarData,
   Literal,
   Optional,
   Range,

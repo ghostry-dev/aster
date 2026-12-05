@@ -11,7 +11,7 @@ import {
   repeat,
   sequence,
   zeroOrMore,
-  type Grammar,
+  type GrammarData,
   type RuleNames,
 } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
@@ -55,7 +55,7 @@ describe("membership agrees with the emitted regex", () => {
     "%s on %p and its near misses",
     ({ row: [rule, input] }) => {
       const program = programOf(rule);
-      const regex = toRegExp(realistic, rule);
+      const regex = toRegExp(realistic.rules[rule]);
       for (const candidate of [input, ...nearMisses(input)]) {
         expect([
           candidate,
@@ -298,8 +298,10 @@ describe("grammars that arrive as data", () => {
   });
 
   test("an invalid rule is rejected as .define() would reject it", () => {
-    const broken: Grammar = {
-      rules: [{ name: "bad", body: { kind: "range", from: "z", to: "a" } }],
+    const broken: GrammarData = {
+      definitions: [
+        { name: "bad", body: { kind: "range", from: "z", to: "a" } },
+      ],
     };
     attest.throws(AsterError.InvalidRangeError, () => compile(broken, "bad"));
   });

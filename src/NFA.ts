@@ -7,7 +7,7 @@ import {
   type CodePointSet,
 } from "./CodePoints.ts";
 import { AsterError } from "./Error.ts";
-import type { Expr, Grammar } from "./Types.ts";
+import type { Expr, GrammarData } from "./Types.ts";
 import { fold } from "./Walk.ts";
 
 /**
@@ -93,16 +93,16 @@ const HOLE = -1;
  * The grammar is checked first, as `toPattern` checks it, so a grammar that
  * arrived as data is validated before it compiles.
  */
-export function compile(grammar: Grammar, rule: string): Program {
-  const last = grammar.rules.findIndex(
+export function compile(grammar: GrammarData, rule: string): Program {
+  const last = grammar.definitions.findIndex(
     (definition) => definition.name === rule,
   );
   if (last === -1) throw new AsterError.UnknownRuleError(rule);
-  checkThrough(grammar.rules, last);
+  checkThrough(grammar.definitions, last);
 
   const compiled = new Map<string, readonly Instruction[]>();
   for (let index = 0; index <= last; index += 1) {
-    const definition = grammar.rules[index];
+    const definition = grammar.definitions[index];
     if (definition === undefined) break;
     compiled.set(
       definition.name,

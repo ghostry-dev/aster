@@ -2,7 +2,16 @@ import { analyze } from "./Analyze.ts";
 import { anchor, anchors, emit, type Anchors, type Fragment } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
 import { toParser } from "./Parse.ts";
-import type { Analysis, Config, Grammar, Initialized } from "./Types.ts";
+import type {
+  Analysis,
+  AstOf,
+  Config,
+  GrammarData,
+  Initialized,
+  Parser,
+  ParserOptions,
+  RuleDefinition,
+} from "./Types.ts";
 
 /**
  * The default `analysisBudget`, from measurements on the realistic grammar and
@@ -42,36 +51,40 @@ export function initialize(config: Config = {}): Initialized {
     throw new AsterError.InvalidConfigError("analysisBudget", budget);
 
   /**
-   * Analyses of grammars from `.compose()`, which are deeply frozen, so a
-   * result can never go stale. A grammar that arrived as data may be mutated
-   * later and is analyzed every time.
+   * Analyses of grammars from `.compose()`, keyed by their definitions, which
+   * are deeply frozen, so a result can never go stale. Every grammar in a
+   * composed grammar's `rules` shares its definitions, so they share analyses
+   * too. A grammar that arrived as data may be mutated later and is analyzed
+   * every time.
    */
-  const cache = new WeakMap<Grammar, Map<string, Analysis>>();
+  const cache = new WeakMap<readonly RuleDefinition[], Map<string, Analysis>>();
   const analysisOf = (
-    grammar: Grammar,
+    grammar: GrammarData,
     rule: string,
     fragment: Fragment,
     ends: Anchors,
   ): Analysis => {
-    const frozen = Object.isFrozen(grammar) && Object.isFrozen(grammar.rules);
+    const { definitions } = grammar;
+    const frozen = Object.isFrozen(definitions);
     /**
      * The ends take a fixed two characters before the name, so no rule's key
      * can be another's: a rule named `^x` is not `x` anchored.
      */
     const key = `${ends.start ? "^" : "-"}${ends.end ? "$" : "-"}${rule}`;
-    const known = frozen ? cache.get(grammar)?.get(key) : undefined;
+    const known = frozen ? cache.get(definitions)?.get(key) : undefined;
     if (known !== undefined) return known;
     const found = analyze(fragment.node, rule, ends, budget);
     if (frozen) {
-      const entries = cache.get(grammar) ?? new Map<string, Analysis>();
-      cache.set(grammar, entries.set(key, found));
+      const entries = cache.get(definitions) ?? new Map<string, Analysis>();
+      cache.set(definitions, entries.set(key, found));
     }
     return found;
   };
 
   const instance: Initialized = {
-    toPattern(grammar, rule, options = {}) {
+    toPattern(grammar: GrammarData, options = {}) {
       const ends = anchors(options.anchored);
+      const rule = entryOf(grammar);
       const fragment = emit(grammar, rule);
       if (limit < SEVERITY.exponential) {
         const found = analysisOf(grammar, rule, fragment, ends);
@@ -80,16 +93,34 @@ export function initialize(config: Config = {}): Initialized {
       }
       return anchor(fragment, ends);
     },
-    toRegExp(grammar, rule, options) {
-      return new RegExp(instance.toPattern(grammar, rule, options), "v");
+    toRegExp(grammar: GrammarData, options) {
+      return new RegExp(instance.toPattern(grammar, options), "v");
     },
-    toParser(grammar, rule, options = {}) {
-      return toParser(grammar, rule, anchors(options.anchored));
-    },
-    analyze(grammar, rule, options = {}) {
+    toParser<$Grammar extends GrammarData>(
+      grammar: $Grammar,
+      options: ParserOptions = {},
+    ) {
       const ends = anchors(options.anchored);
+      return toParser(grammar, entryOf(grammar), ends) as Parser<
+        AstOf<$Grammar>
+      >;
+    },
+    analyze(grammar: GrammarData, options = {}) {
+      const ends = anchors(options.anchored);
+      const rule = entryOf(grammar);
       return analysisOf(grammar, rule, emit(grammar, rule), ends);
     },
   };
   return instance;
+}
+
+/**
+ * The rule a grammar is read at. The types reject a grammar with no entry rule;
+ * this covers grammars that arrived as data. An entry naming no rule is left to
+ * the compilers, which look the rule up and throw `UnknownRuleError`.
+ */
+function entryOf(grammar: GrammarData): string {
+  const { entry } = grammar;
+  if (entry === undefined) throw new AsterError.NoEntryRuleError();
+  return entry;
 }

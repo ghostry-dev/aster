@@ -13,6 +13,10 @@
  * would read as a subpath export. This is the convention every `@ghostry`
  * package follows.
  *
+ * Every error documented as thrown by `.define()` is thrown the same way by
+ * `.compose(name, build)`, which checks the entry rule as `.define()` checks a
+ * rule.
+ *
  * @module
  */
 
@@ -49,9 +53,9 @@ export namespace AsterError {
     }
   }
   /**
-   * Thrown by `toPattern()` or `toRegExp()` when the grammar has no rule by the
-   * name asked for. The types reject a literal unknown name; this covers names
-   * that only exist at runtime and grammars that arrived as data.
+   * Thrown by `toPattern()`, `toRegExp()`, `toParser()`, and `analyze()` when a
+   * grammar's `entry` names no rule in it. A grammar from `.compose()` always
+   * has its entry rule; this covers grammars that arrived as data.
    */
   export class UnknownRuleError extends AsterError {
     constructor(
@@ -63,6 +67,23 @@ export namespace AsterError {
       super();
       this.name = "@ghostry/aster:UnknownRuleError";
       this.message = `The grammar has no rule named "${rule}".`;
+    }
+  }
+
+  /**
+   * Thrown by `toPattern()`, `toRegExp()`, `toParser()`, and `analyze()` when a
+   * grammar has no entry rule, so there is no rule to read. The types reject a
+   * grammar composed without one; this covers grammars that arrived as data.
+   * Pass one of its rules instead, as `grammar.rules.name`.
+   */
+  export class NoEntryRuleError extends AsterError {
+    constructor() {
+      super();
+      this.name = "@ghostry/aster:NoEntryRuleError";
+      this.message =
+        `The grammar has no entry rule. Compose it with one, as `
+        + `.compose(name, build), or pass one of its rules, as `
+        + `grammar.rules.name.`;
     }
   }
 

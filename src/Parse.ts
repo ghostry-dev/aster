@@ -3,30 +3,27 @@ import { AsterError } from "./Error.ts";
 import { failure } from "./Failure.ts";
 import { compile } from "./NFA.ts";
 import { Source, SourceSpan } from "./Source.ts";
-import type { AstOf, Grammar, Node, Parser, RuleNames, Span } from "./Types.ts";
+import type { GrammarData, Node, Parser, Span } from "./Types.ts";
 import { load, run, type Event } from "./VM.ts";
 import { fold } from "./Walk.ts";
 
 /**
  * Compile a parser for `rule`, pinned to the ends `anchors` asks for. It
- * accepts exactly the strings `toRegExp(grammar, rule)` with the same anchors
- * accepts and, where an input has several derivations or several matches,
- * returns the one JS regex backtracking would find. It runs in time linear in
- * the input for every grammar and every anchoring.
+ * accepts exactly the strings the rule's pattern with the same anchors accepts
+ * and, where an input has several derivations or several matches, returns the
+ * one JS regex backtracking would find. It runs in time linear in the input for
+ * every grammar and every anchoring.
  *
  * Compilation happens once, here, so build a parser once and call it many
  * times. The grammar is checked as `toPattern` checks it.
  */
-export function toParser<
-  $Grammar extends Grammar,
-  $Name extends RuleNames<$Grammar>,
->(
-  grammar: $Grammar,
-  rule: $Name,
+export function toParser(
+  grammar: GrammarData,
+  rule: string,
   anchors: Anchors,
-): Parser<AstOf<$Grammar, $Name>> {
+): Parser<Node<string, unknown>> {
   const machine = load(compile(grammar, rule));
-  const last = grammar.rules.findIndex(
+  const last = grammar.definitions.findIndex(
     (definition) => definition.name === rule,
   );
   const tables = tabulate(grammar, last);
@@ -37,8 +34,7 @@ export function toParser<
     const result = run(machine, input, anchors);
     const source = new Source(input);
     if (!result.ok) return failure(source, result.offset, result.expected);
-    const node = replay(root, tables, result, source);
-    return { ok: true, node: node as AstOf<$Grammar, $Name> };
+    return { ok: true, node: replay(root, tables, result, source) };
   };
 }
 
@@ -86,11 +82,11 @@ interface Table {
  * Flatten every rule up to `last`, one fold per rule in definition order. A
  * reference always names an earlier rule, so its table index is already known.
  */
-function tabulate(grammar: Grammar, last: number): readonly Table[] {
+function tabulate(grammar: GrammarData, last: number): readonly Table[] {
   const tables: Table[] = [];
   const indices = new Map<string, number>();
   for (let index = 0; index <= last; index += 1) {
-    const definition = grammar.rules[index];
+    const definition = grammar.definitions[index];
     if (definition === undefined) break;
     const kinds: number[] = [];
     const children: (readonly number[])[] = [];
@@ -202,7 +198,7 @@ function replay(
     readonly end: number;
   },
   source: Source,
-): unknown {
+): Node<string, unknown> {
   const { input } = source;
   const { events } = match;
   let cursor = match.start;
@@ -373,5 +369,7 @@ function replay(
 
   if (at !== events.length || cursor !== match.end)
     throw new AsterError.InternalError("the trace was not fully replayed");
+  if (!(value instanceof ParsedNode))
+    throw new AsterError.InternalError("the replay did not end on a node");
   return value;
 }

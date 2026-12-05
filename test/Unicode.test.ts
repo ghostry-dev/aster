@@ -58,9 +58,9 @@ describe("membership, on every code point", () => {
     "%s",
     ({ row: [name, reference] }) => {
       const composed = alone(unicode[name]);
-      const v = toRegExp(composed, "class");
-      const u = new RegExp(toPattern(composed, "class"), "u");
-      const parse = toParser(composed, "class");
+      const v = toRegExp(composed.rules.class);
+      const u = new RegExp(toPattern(composed.rules.class), "u");
+      const parse = toParser(composed.rules.class);
       const disagree = everyCodePoint.filter((input) => {
         const expected = reference.test(input);
         if (v.test(input) !== expected || u.test(input) !== expected)
@@ -85,7 +85,7 @@ describe("membership, on every code point", () => {
         [except(unicode.lineTerminator), /^.$/u],
       ];
       for (const [expr, reference] of pairs) {
-        const regex = toRegExp(alone(expr), "class");
+        const regex = toRegExp(alone(expr).rules.class);
         const disagree = everyCodePoint.filter(
           (input) => regex.test(input) !== reference.test(input),
         );
@@ -105,7 +105,7 @@ describe("patterns", () => {
     ["lineTerminator", "^[\\n\\r\\u{2028}\\u{2029}]$"],
     ["anyCharacter", "^[^]$"],
   ] as const)("%s → %s", ({ row: [name, expected] }) => {
-    expect(toPattern(alone(unicode[name]), "class")).toBe(expected);
+    expect(toPattern(alone(unicode[name]).rules.class)).toBe(expected);
   });
 });
 
@@ -116,7 +116,7 @@ describe("in a grammar", () => {
         sequence([except(unicode.whitespace), unicode.lineTerminator]),
       )
       .compose();
-    const result = toParser(composed, "pair")("a\u00a0");
+    const result = toParser(composed.rules.pair)("a\u00a0");
     expect(result.ok ? undefined : result.message).toBe(
       'Expected [\\n\\r\\u2028-\\u2029] at 1:2, found "\\u00a0".',
     );
@@ -128,7 +128,7 @@ describe("in a grammar", () => {
       .define("gap", () => oneOrMore(unicode.whitespace))
       .define("words", ({ word, gap }) => sequence([word, gap, word]))
       .compose();
-    const result = toParser(composed, "words")("one\u3000\u00a0two");
+    const result = toParser(composed.rules.words)("one\u3000\u00a0two");
     expect(result.ok && result.node.children.map((node) => node.text)).toEqual([
       "one",
       "\u3000\u00a0",

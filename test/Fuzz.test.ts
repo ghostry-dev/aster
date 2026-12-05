@@ -1,9 +1,10 @@
-import { AsterError, initialize, type Grammar } from "@ghostry/aster";
+import { AsterError, initialize, type GrammarData } from "@ghostry/aster";
 import { compile, type Program } from "#internal/NFA";
 import { checkSync } from "recheck";
 import { expect, test } from "./index.ts";
 import type { Anchors } from "#internal/Emit";
 import { ANCHORINGS, furthest } from "./fixtures/backtrack.ts";
+import { enter } from "./fixtures/entry.ts";
 import {
   capturing,
   captured,
@@ -87,9 +88,10 @@ interface Failure {
 function draw(random: Random): ReturnType<typeof randomGrammar> {
   for (;;) {
     const drawn = randomGrammar(random);
-    const last = drawn.grammar.rules[drawn.grammar.rules.length - 1];
+    const last =
+      drawn.grammar.definitions[drawn.grammar.definitions.length - 1];
     try {
-      if (last !== undefined) toPattern(drawn.grammar, last.name);
+      if (last !== undefined) toPattern(enter(drawn.grammar, last.name));
       return drawn;
     } catch (error) {
       if (!(error instanceof AsterError)) throw error;
@@ -103,7 +105,7 @@ function draw(random: Random): ReturnType<typeof randomGrammar> {
  * input, and every short string over the grammar's alphabet.
  */
 function inputs(
-  grammar: Grammar,
+  grammar: GrammarData,
   rule: string,
   alphabet: readonly string[],
   random: Random,
@@ -148,17 +150,17 @@ test(
         ANCHORINGS[0],
         ANCHORINGS[1 + (seed % (ANCHORINGS.length - 1))],
       ].filter((entry) => entry !== undefined);
-      for (const { name: rule } of grammar.rules) {
+      for (const { name: rule } of grammar.definitions) {
         const program = compile(grammar, rule);
         const drawn = inputs(grammar, rule, alphabet, random);
         samples += drawn.samples.size;
         for (const [anchored, anchors] of anchorings) {
           compared.set(anchored, compared.get(anchored) ?? 0);
-          const pattern = toPattern(grammar, rule, { anchored });
-          const v = toRegExp(grammar, rule, { anchored });
+          const pattern = toPattern(enter(grammar, rule), { anchored });
+          const v = toRegExp(enter(grammar, rule), { anchored });
           const u = new RegExp(pattern, "u");
-          const parse = toParser(grammar, rule, { anchored });
-          const parseTwin = toParser(twin, rule, { anchored });
+          const parse = toParser(enter(grammar, rule), { anchored });
+          const parseTwin = toParser(enter(twin, rule), { anchored });
           const oracle = capturing(grammar, rule, anchors);
           const fail = (
             input: string,
@@ -178,12 +180,12 @@ test(
             });
           };
 
-          if (toPattern(twin, rule, { anchored }) !== pattern)
+          if (toPattern(enter(twin, rule), { anchored }) !== pattern)
             fail(
               "",
               "the union twin emits another pattern",
               pattern,
-              toPattern(twin, rule, { anchored }),
+              toPattern(enter(twin, rule), { anchored }),
             );
 
           for (const input of drawn.all) {
@@ -296,10 +298,10 @@ test(
     ) {
       const seed = SEED + run;
       const { grammar } = draw(new Random(seed));
-      for (const { name: rule } of grammar.rules)
+      for (const { name: rule } of grammar.definitions)
         for (const anchored of [true, false, "start", "end"] as const) {
-          const ours = analyze(grammar, rule, { anchored });
-          const pattern = toPattern(grammar, rule, { anchored });
+          const ours = analyze(enter(grammar, rule), { anchored });
+          const pattern = toPattern(enter(grammar, rule), { anchored });
           const theirs = checkSync(pattern, "u", { checker: "automaton" });
           if (theirs.status === "unknown") continue;
           decided += 1;

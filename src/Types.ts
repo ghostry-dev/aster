@@ -183,7 +183,7 @@ export type RuleName<
 
 /**
  * The chain `grammar()` starts. Each builder sees only the rules defined before
- * it, so the rule graph is a DAG by construction and every grammar is regular.
+ * it, so the rule graph is a DAG and every grammar is regular.
  */
 export interface GrammarBuilder<$Rules extends RuleDefinition = never> {
   /**
@@ -196,19 +196,66 @@ export interface GrammarBuilder<$Rules extends RuleDefinition = never> {
   ): GrammarBuilder<$Rules | RuleDefinition<$Name, $Body>>;
 
   /**
-   * Finish the grammar.
+   * Finish the grammar with no entry rule, for a grammar whose rules are each
+   * used on their own. The functions `initialize` returns take one of its
+   * rules, as `grammar.rules.name`.
    */
-  compose(): Grammar<$Rules>;
+  compose(): Grammar<$Rules, never>;
+
+  /**
+   * Finish the grammar with an entry rule: `build` receives references to every
+   * earlier rule and returns the entry rule's body, which is checked as
+   * `.define()` checks a body. The functions `initialize` returns read the
+   * entry rule when given the grammar itself.
+   */
+  compose<$Name extends string, $Body extends Expr>(
+    name: $Name & RuleName<$Name, $Rules>,
+    build: (rules: Vocabulary<$Rules>) => $Body,
+  ): Grammar<$Rules | RuleDefinition<$Name, $Body>, $Name>;
 }
 
 /**
- * A finished grammar. `rules` is in definition order, which is also a
- * topological order of the reference graph, so any per-rule pass is one forward
- * loop. Its element type is the union of every definition, which is all the
- * type level knows about the grammar.
+ * A grammar as plain data: its rules in definition order and, if it has one,
+ * the name of its entry rule. This is what the functions `initialize` returns
+ * read, and all that a JSON round trip of a {@link Grammar} keeps, so a grammar
+ * that arrived as data is one of these.
+ *
+ * `definitions` is in definition order, which is also a topological order of
+ * the reference graph, so any per-rule pass is one forward loop. Its element
+ * type is the union of every definition, which is all the type level knows
+ * about the rules. `entry` is omitted, not `undefined`, when there is none, so
+ * the object survives a JSON round trip unchanged.
  */
-export interface Grammar<$Rules extends RuleDefinition = RuleDefinition> {
-  readonly rules: readonly $Rules[];
+export interface GrammarData<
+  $Rules extends RuleDefinition = RuleDefinition,
+  $Entry extends string = string,
+> {
+  readonly definitions: readonly $Rules[];
+  readonly entry?: $Entry;
+}
+
+/**
+ * A grammar from `.compose()`: {@link GrammarData}, frozen, with `rules`, the
+ * same grammar entered at each of its rules.
+ *
+ * Every rule only references earlier rules, so the same definitions entered at
+ * any rule are a complete grammar: `grammar.rules.year` is the grammar whose
+ * entry is `year`, with the same `definitions` and the same `rules`. A grammar
+ * composed with an entry rule is its own entry in `rules`. `$Entry` is `never`
+ * for a grammar composed without one.
+ *
+ * `rules` is not enumerable, so `JSON.stringify` writes only the data. It holds
+ * every rule's grammar, each of which holds `rules` again, so written out it
+ * would be a cycle.
+ */
+export interface Grammar<
+  $Rules extends RuleDefinition = RuleDefinition,
+  $Entry extends string = string,
+> extends GrammarData<$Rules, $Entry> {
+  readonly entry: $Entry;
+  readonly rules: {
+    readonly [R in $Rules as R["name"]]: Grammar<$Rules, R["name"]>;
+  };
 }
 
 /**
@@ -325,8 +372,25 @@ type Alternative<
 /**
  * The names of a grammar's rules.
  */
-export type RuleNames<$Grammar extends Grammar> =
-  $Grammar extends Grammar<infer $Rules> ? $Rules["name"] : never;
+export type RuleNames<$Grammar extends GrammarData> =
+  $Grammar extends GrammarData<infer $Rules> ? $Rules["name"] : never;
+
+/**
+ * The name of a grammar's entry rule, `never` if it has none.
+ */
+type EntryOf<$Grammar extends GrammarData> =
+  $Grammar extends GrammarData<RuleDefinition, infer $Entry> ? $Entry : never;
+
+/**
+ * What the functions `initialize` returns accept as a grammar: one with an
+ * entry rule. A grammar composed without one intersects the argument with a
+ * message, which is what the compiler then shows.
+ */
+export type HasEntry<$Grammar extends GrammarData> = [
+  EntryOf<$Grammar>,
+] extends [never]
+  ? "this grammar has no entry rule: pass one of its rules, as grammar.rules.name"
+  : unknown;
 
 /**
  * The AST node a rule produces, inferred only when asked.
@@ -342,11 +406,12 @@ export type Ast<$Rules extends RuleDefinition, $Name extends string> = Node<
 >;
 
 /**
- * The AST node a grammar's rule produces.
+ * The AST node a grammar's entry rule produces. For another rule, ask for the
+ * grammar entered there: `AstOf<typeof grammar.rules.year>`.
  */
-export type AstOf<$Grammar extends Grammar, $Name extends RuleNames<$Grammar>> =
-  $Grammar extends Grammar<infer $Rules>
-    ? Node<$Name, Children<BodyOf<$Rules, $Name>, $Rules>>
+export type AstOf<$Grammar extends GrammarData> =
+  $Grammar extends GrammarData<infer $Rules, infer $Entry>
+    ? Node<$Entry, Children<BodyOf<$Rules, $Entry>, $Rules>>
     : never;
 
 /**
@@ -535,52 +600,52 @@ export interface Config {
 
 /**
  * The functions that consume a grammar, built by `initialize` from a
- * {@link Config}.
+ * {@link Config}. Each reads the grammar's entry rule: pass the grammar itself
+ * for that, or `grammar.rules.name` for any other rule. A grammar that arrived
+ * as data is checked as `.define()` checks a body, and throws
+ * `NoEntryRuleError` if it has no entry rule or `UnknownRuleError` if its entry
+ * names no rule.
  */
 export interface Initialized {
   /**
-   * The pattern source for a rule: pinned to both ends of the input unless
-   * `anchored` says otherwise, written for the `v` flag and valid with the same
-   * meaning under `u`, so it can serve as a JSON Schema `pattern`, and free of
-   * capturing groups. Throws `VulnerablePatternError` if the pattern is slower
-   * than `allowedComplexity`, and `InvalidOptionError` for an `anchored` it
-   * does not accept.
+   * The pattern source for the entry rule: pinned to both ends of the input
+   * unless `anchored` says otherwise, written for the `v` flag and valid with
+   * the same meaning under `u`, so it can serve as a JSON Schema `pattern`, and
+   * free of capturing groups. Throws `VulnerablePatternError` if the pattern is
+   * slower than `allowedComplexity`, and `InvalidOptionError` for an `anchored`
+   * it does not accept.
    */
-  toPattern<$Grammar extends Grammar>(
-    grammar: $Grammar,
-    rule: RuleNames<$Grammar>,
+  toPattern<$Grammar extends GrammarData>(
+    grammar: $Grammar & HasEntry<$Grammar>,
     options?: PatternOptions,
   ): string;
 
   /**
    * `toPattern`, compiled with the `v` flag.
    */
-  toRegExp<$Grammar extends Grammar>(
-    grammar: $Grammar,
-    rule: RuleNames<$Grammar>,
+  toRegExp<$Grammar extends GrammarData>(
+    grammar: $Grammar & HasEntry<$Grammar>,
     options?: PatternOptions,
   ): RegExp;
 
   /**
-   * A parser for a rule. It accepts exactly the strings `toRegExp` accepts with
-   * the same `anchored`, returns the match and the derivation JS regex
-   * backtracking would pick, and runs in time linear in the input for every
-   * grammar, including ones whose pattern `toRegExp` refuses. Throws
+   * A parser for the entry rule. It accepts exactly the strings `toRegExp`
+   * accepts with the same `anchored`, returns the match and the derivation JS
+   * regex backtracking would pick, and runs in time linear in the input for
+   * every grammar, including ones whose pattern `toRegExp` refuses. Throws
    * `InvalidOptionError` for an `anchored` it does not accept.
    */
-  toParser<$Grammar extends Grammar, $Name extends RuleNames<$Grammar>>(
-    grammar: $Grammar,
-    rule: $Name,
+  toParser<$Grammar extends GrammarData>(
+    grammar: $Grammar & HasEntry<$Grammar>,
     options?: ParserOptions,
-  ): Parser<AstOf<$Grammar, $Name>>;
+  ): Parser<AstOf<$Grammar>>;
 
   /**
-   * How long a backtracking engine can take on the rule's pattern, with an
-   * attack string when it is superlinear. Never throws for a slow pattern.
+   * How long a backtracking engine can take on the entry rule's pattern, with
+   * an attack string when it is superlinear. Never throws for a slow pattern.
    */
-  analyze<$Grammar extends Grammar>(
-    grammar: $Grammar,
-    rule: RuleNames<$Grammar>,
+  analyze<$Grammar extends GrammarData>(
+    grammar: $Grammar & HasEntry<$Grammar>,
     options?: PatternOptions,
   ): Analysis;
 }

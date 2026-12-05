@@ -9,7 +9,7 @@ import {
 } from "./CodePoints.ts";
 import { AsterError } from "./Error.ts";
 import { escapeInside, escapeOutside } from "./Escape.ts";
-import type { Expr, Grammar, PatternOptions } from "./Types.ts";
+import type { Expr, GrammarData, PatternOptions } from "./Types.ts";
 import { fold } from "./Walk.ts";
 
 /**
@@ -133,16 +133,16 @@ export function anchor(fragment: Fragment, { start, end }: Anchors): string {
  * data rather than from `.compose()`. Only the rule and the rules before it are
  * read, since a rule can only reference earlier ones.
  */
-export function emit(grammar: Grammar, rule: string): Fragment {
-  const last = grammar.rules.findIndex(
+export function emit(grammar: GrammarData, rule: string): Fragment {
+  const last = grammar.definitions.findIndex(
     (definition) => definition.name === rule,
   );
   if (last === -1) throw new AsterError.UnknownRuleError(rule);
-  checkThrough(grammar.rules, last);
+  checkThrough(grammar.definitions, last);
 
   const fragments = new Map<string, Fragment>();
   for (let index = 0; index <= last; index += 1) {
-    const definition = grammar.rules[index];
+    const definition = grammar.definitions[index];
     if (definition === undefined) break;
     fragments.set(
       definition.name,

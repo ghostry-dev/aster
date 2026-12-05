@@ -11,9 +11,12 @@
  */
 
 /**
- * Start a grammar: `grammar().define(name, (rules) => body)…compose()`. Each
- * builder receives references to the earlier rules only. Builders are
- * immutable, so chains can branch from a shared prefix.
+ * Start a grammar: `grammar().define(name, (rules) => body)…compose(name,
+ * (rules) => body)`. Each builder receives references to the earlier rules
+ * only. Builders are immutable, so chains can branch from a shared prefix.
+ * `.compose(name, build)` defines the grammar's entry rule, which the functions
+ * `initialize` returns read; `.compose()` finishes a grammar without one. Every
+ * rule is also reachable as a grammar entered there, `grammar.rules.name`.
  */
 export { grammar } from "./Grammar.ts";
 
@@ -66,16 +69,17 @@ export { initialize } from "./Initialize.ts";
 /**
  * `AsterError` is the base, and `instanceof AsterError` catches everything the
  * library throws. Each subclass's `name` is `"@ghostry/aster:<Class>"`.
- * `.define()` throws `DuplicateRuleError`, `UnknownReferenceError`,
- * `InvalidRangeError`, `InvalidRepetitionError`, `InvalidExclusionError`,
- * `NoAlternativesError`, `NullableQuantifierError`, and
- * `InvalidExpressionError`, each naming the rule. `initialize` throws
+ * `.define()` and `.compose(name, build)` throw `DuplicateRuleError`,
+ * `UnknownReferenceError`, `InvalidRangeError`, `InvalidRepetitionError`,
+ * `InvalidExclusionError`, `NoAlternativesError`, `NullableQuantifierError`,
+ * and `InvalidExpressionError`, each naming the rule. `initialize` throws
  * `InvalidConfigError` for an option it does not accept. `toPattern`/`toRegExp`
  * throw `VulnerablePatternError` for a pattern slower than `allowedComplexity`,
  * and they, `toParser`, and `analyze` throw `InvalidOptionError` for an
  * `anchored` they do not accept. `toPattern`/`toRegExp`/`toParser`/`analyze`
- * throw `UnknownRuleError`, plus any of those for a grammar that arrived as
- * data.
+ * throw `NoEntryRuleError` for a grammar with no entry rule and
+ * `UnknownRuleError` for an entry that names no rule, plus any of the
+ * `.define()` errors, for a grammar that arrived as data.
  */
 export { AsterError } from "./Error.ts";
 
@@ -87,13 +91,16 @@ export { AsterError } from "./Error.ts";
  * A grammar's type is the flat union of its `RuleDefinition`s; a `RuleRef` is a
  * rule's name alone. `Vocabulary` is the by-name object a builder sees, derived
  * from that union, and `RuleName` what `.define()` accepts as a name.
- * `Ast`/`AstOf` infer the {@link Node} a rule produces, and `Children` what an
- * expression contributes to its enclosing rule's node, resolving references by
- * name. Inference runs only when one of them is used, never at each `.define()`
- * link. `Parser` is what `toParser` returns, and `ParseResult` what a parser
- * returns: a `ParseSuccess` holding the root node or a `ParseFailure`, whose
- * `expected` entries are `Expectation`s. A `Span`'s `position()` gives both
- * ends as `Position`s.
+ * `GrammarData` is a grammar as plain data, its definitions and entry rule, and
+ * `Grammar` one from `.compose()`, which adds `rules`; `HasEntry` is what the
+ * functions `initialize` returns accept. `Ast` infers the {@link Node} a rule
+ * produces and `AstOf` the one a grammar's entry rule produces, and `Children`
+ * what an expression contributes to its enclosing rule's node, resolving
+ * references by name. Inference runs only when one of them is used, never at
+ * each `.define()` link. `Parser` is what `toParser` returns, and `ParseResult`
+ * what a parser returns: a `ParseSuccess` holding the root node or a
+ * `ParseFailure`, whose `expected` entries are `Expectation`s. A `Span`'s
+ * `position()` gives both ends as `Position`s.
  */
 export type {
   Analysis,
@@ -108,6 +115,8 @@ export type {
   Expr,
   Grammar,
   GrammarBuilder,
+  GrammarData,
+  HasEntry,
   Initialized,
   Literal,
   Node,

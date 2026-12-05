@@ -78,12 +78,12 @@ function source(shape: Shape, size: number): string {
   }
   lines.push("  .compose();", "type G = typeof g;");
   lines.push(
-    'type Every = { [K in RuleNames<G>]: AstOf<G, K>["children"] };',
+    'type Every = { [K in RuleNames<G>]: AstOf<G["rules"][K]>["children"] };',
     "export type AllChildren = Every[RuleNames<G>];",
   );
   if (shape === "chain") {
     lines.push(
-      `export type Deepest = AstOf<G, "r${size - 1}">${'["children"][0]'.repeat(size - 1)};`,
+      `export type Deepest = AstOf<G["rules"]["r${size - 1}"]>${'["children"][0]'.repeat(size - 1)};`,
     );
   }
   return lines.join("\n") + "\n";
@@ -122,7 +122,7 @@ mkdirSync(OUT, { recursive: true });
 writeFileSync(
   join(OUT, "baseline.ts"),
   HEADER
-    + "void grammar;\nvoid literal;\nexport type _ = [AstOf<never, never>, RuleNames<never>];\n",
+    + "void grammar;\nvoid literal;\nexport type _ = [AstOf<never>, RuleNames<never>];\n",
 );
 
 const baseline = {

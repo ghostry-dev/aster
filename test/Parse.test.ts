@@ -12,7 +12,7 @@ import {
   union,
   zeroOrMore,
   type AstOf,
-  type Grammar,
+  type GrammarData,
   type Node,
   type ParseFailure,
   type ParseResult,
@@ -22,6 +22,7 @@ import {
 import type { Expr } from "@ghostry/aster/unstable-ir";
 import { attest, describe, expect, test } from "./index.ts";
 import { deep } from "./fixtures/deep.ts";
+import { enter } from "./fixtures/entry.ts";
 import { nearMisses } from "./fixtures/inputs.ts";
 import { realistic } from "./stress/Realistic.ts";
 
@@ -45,12 +46,12 @@ const ANCHORED: readonly Anchored[] = [true, "start", "end", false];
  * `undefined` where it does not.
  */
 function regexMatch(
-  grammar: Grammar,
+  grammar: GrammarData,
   rule: string,
   anchored: Anchored,
   input: string,
 ): readonly [number, number] | undefined {
-  const match = open.toRegExp(grammar, rule, { anchored }).exec(input);
+  const match = open.toRegExp(enter(grammar, rule), { anchored }).exec(input);
   return match === null
     ? undefined
     : [match.index, match.index + match[0].length];
@@ -60,12 +61,12 @@ function regexMatch(
  * Where the parser pinned that way matches, in the same shape.
  */
 function parseMatch(
-  grammar: Grammar,
+  grammar: GrammarData,
   rule: string,
   anchored: Anchored,
   input: string,
 ): readonly [number, number] | undefined {
-  const result = toParser(grammar, rule, { anchored })(input);
+  const result = toParser(enter(grammar, rule), { anchored })(input);
   return result.ok ? [result.node.span.start, result.node.span.end] : undefined;
 }
 
@@ -134,11 +135,11 @@ const date = grammar()
   .compose();
 
 describe("nodes", () => {
-  const parse = toParser(date, "date");
+  const parse = toParser(date.rules.date);
 
   test("every named rule is a node with its span and text", () => {
     const node = parsed(parse("2026-11"));
-    const typed: AstOf<typeof date, "date"> = node;
+    const typed: AstOf<typeof date.rules.date> = node;
     const [year, dash, month] = typed.children;
     expect([year.rule, year.text, year.span.start, year.span.end]).toEqual([
       "year",
@@ -177,7 +178,7 @@ describe("children follow the rule's shape", () => {
     const composed = grammar()
       .define("number", () => sequence([zeroOrMore(digit), digit]))
       .compose();
-    const node = parsed(toParser(composed, "number")("123"));
+    const node = parsed(toParser(composed.rules.number)("123"));
     expect(node.children).toEqual([["1", "2"], "3"]);
   });
 
@@ -187,7 +188,7 @@ describe("children follow the rule's shape", () => {
         sequence([either(literal("a"), literal("ab")), literal("c")]),
       )
       .compose();
-    const node = parsed(toParser(composed, "rule")("abc"));
+    const node = parsed(toParser(composed.rules.rule)("abc"));
     expect(node.children).toEqual([{ alternative: 1, value: "ab" }, "c"]);
   });
 
@@ -197,7 +198,7 @@ describe("children follow the rule's shape", () => {
         sequence([either(literal("ab"), literal("a")), literal("bc")]),
       )
       .compose();
-    const node = parsed(toParser(composed, "rule")("abc"));
+    const node = parsed(toParser(composed.rules.rule)("abc"));
     expect(node.children).toEqual([{ alternative: 1, value: "a" }, "bc"]);
   });
 
@@ -207,7 +208,7 @@ describe("children follow the rule's shape", () => {
         sequence([either(literal("a"), literal("a")), literal("b")]),
       )
       .compose();
-    const node = parsed(toParser(composed, "rule")("ab"));
+    const node = parsed(toParser(composed.rules.rule)("ab"));
     expect(node.children[0]).toEqual({ alternative: 0, value: "a" });
   });
 
@@ -215,7 +216,7 @@ describe("children follow the rule's shape", () => {
     const composed = grammar()
       .define("rule", () => sequence([optional(literal("-")), digit]))
       .compose();
-    const parse = toParser(composed, "rule");
+    const parse = toParser(composed.rules.rule);
     expect(parsed(parse("-1")).children).toEqual(["-", "1"]);
     expect(parsed(parse("1")).children).toEqual([undefined, "1"]);
   });
@@ -225,7 +226,7 @@ describe("children follow the rule's shape", () => {
       .define("word", () => either(literal("cat"), literal("dog")))
       .define("words", ({ word }) => oneOrMore(word))
       .compose();
-    const node = parsed(toParser(composed, "words")("catdogcat"));
+    const node = parsed(toParser(composed.rules.words)("catdogcat"));
     expect(plain(node)).toEqual({
       rule: "words",
       at: [0, 9],
@@ -255,7 +256,7 @@ describe("children follow the rule's shape", () => {
       .define("blank", () => literal(""))
       .define("rule", ({ blank }) => sequence([literal("a"), blank]))
       .compose();
-    const node = parsed(toParser(composed, "rule")("a"));
+    const node = parsed(toParser(composed.rules.rule)("a"));
     expect(plain(node)).toEqual({
       rule: "rule",
       at: [0, 1],
@@ -268,7 +269,7 @@ describe("children follow the rule's shape", () => {
       .define("face", () => range("😀", "😿"))
       .define("faces", ({ face }) => oneOrMore(face))
       .compose();
-    const node = parsed(toParser(composed, "faces")("😀😺"));
+    const node = parsed(toParser(composed.rules.faces)("😀😺"));
     expect(plain(node)).toEqual({
       rule: "faces",
       at: [0, 4],
@@ -289,7 +290,7 @@ describe("except", () => {
       sequence([quote, zeroOrMore(union(char, escape)), quote]),
     )
     .compose();
-  const parse = toParser(strings, "string");
+  const parse = toParser(strings.rules.string);
 
   test("gives the matched text, one code point at a time", () => {
     const node = parsed(parse('"a😀\\"\uD800\u{10FFFF}"'));
@@ -311,7 +312,7 @@ describe("except", () => {
   });
 
   test("accepts exactly what the regex accepts", () => {
-    const regex = toRegExp(strings, "string");
+    const regex = toRegExp(strings.rules.string);
     for (const input of [
       '""',
       '"\\n"',
@@ -330,12 +331,7 @@ describe("except", () => {
     const DEPTH = 100_000;
     let body: Expr = literal("a");
     for (let level = 0; level < DEPTH; level += 1) body = except(body);
-    const deepParse = toParser(
-      grammar()
-        .define("deep", () => body)
-        .compose(),
-      "deep",
-    );
+    const deepParse = toParser(grammar().compose("deep", () => body));
     expect(parsed(deepParse("a")).children).toBe("a");
     expect(failedAt(deepParse("b"))).toBe(0);
   });
@@ -348,7 +344,7 @@ describe("union", () => {
         sequence([union(literal("a"), literal("ab")), literal("c")]),
       )
       .compose();
-    const parse = toParser(composed, "rule");
+    const parse = toParser(composed.rules.rule);
     expect(parsed(parse("abc")).children).toEqual(["ab", "c"]);
     expect(parsed(parse("ac")).children).toEqual(["a", "c"]);
   });
@@ -359,7 +355,7 @@ describe("union", () => {
         sequence([union(literal("ab"), literal("a")), literal("bc")]),
       )
       .compose();
-    const node = parsed(toParser(composed, "rule")("abc"));
+    const node = parsed(toParser(composed.rules.rule)("abc"));
     expect(node.children).toEqual(["a", "bc"]);
   });
 
@@ -370,7 +366,7 @@ describe("union", () => {
         oneOrMore(union(digit, sequence([literal("x"), range("a", "c")]))),
       )
       .compose();
-    const node = parsed(toParser(composed, "items")("1xb2"));
+    const node = parsed(toParser(composed.rules.items)("1xb2"));
     expect(plain(node)).toEqual({
       rule: "items",
       at: [0, 4],
@@ -388,7 +384,7 @@ describe("union", () => {
         oneOrMore(union(range("a", "z"), range("😀", "😿"))),
       )
       .compose();
-    const node = parsed(toParser(composed, "chars")("a😺b"));
+    const node = parsed(toParser(composed.rules.chars)("a😺b"));
     expect(node.children).toEqual(["a", "😺", "b"]);
   });
 
@@ -410,8 +406,8 @@ describe("union", () => {
     const input = "Hello big World";
     const spans = (root: AnyNode) =>
       nodes(root).map((node) => [node.rule, node.span.start, node.span.end]);
-    expect(spans(parsed(toParser(untagged, "words")(input)))).toEqual(
-      spans(parsed(toParser(tagged, "words")(input))),
+    expect(spans(parsed(toParser(untagged.rules.words)(input)))).toEqual(
+      spans(parsed(toParser(tagged.rules.words)(input))),
     );
   });
 });
@@ -454,7 +450,9 @@ describe("anchored", () => {
 
   test("the root node is the match, and its children are its parts", () => {
     const root = parsed(
-      toParser(domains, "domain", { anchored: false })("see example.com now"),
+      toParser(domains.rules.domain, { anchored: false })(
+        "see example.com now",
+      ),
     );
     expect(root.text).toBe("example.com");
     expect(root.children[0].text).toBe("example");
@@ -463,14 +461,16 @@ describe("anchored", () => {
 
   test("with the end unpinned, the preferred match wins, not the longest", () => {
     const root = parsed(
-      toParser(domains, "short", { anchored: "start" })("abc"),
+      toParser(domains.rules.short, { anchored: "start" })("abc"),
     );
     expect([root.text, root.children.alternative]).toEqual(["a", 0]);
     expect(regexMatch(domains, "short", "start", "abc")).toEqual([0, 1]);
   });
 
   test("with the start unpinned, the earliest match wins", () => {
-    const root = parsed(toParser(domains, "short", { anchored: "end" })("xab"));
+    const root = parsed(
+      toParser(domains.rules.short, { anchored: "end" })("xab"),
+    );
     expect([root.text, root.children.alternative]).toEqual(["ab", 1]);
   });
 
@@ -515,7 +515,7 @@ describe("positions", () => {
       sequence([word, zeroOrMore(sequence([newline, word]))]),
     )
     .compose();
-  const parse = toParser(composed, "lines");
+  const parse = toParser(composed.rules.lines);
 
   const at = (line: number, column: number) => ({ line, column });
 
@@ -578,8 +578,8 @@ describe("the realistic grammar", () => {
   test.each(accepted)(
     "%s parses %p, and its near misses agree with the regex",
     ({ row: [rule, input] }) => {
-      const parse = toParser(realistic, rule);
-      const regex = toRegExp(realistic, rule);
+      const parse = toParser(realistic.rules[rule]);
+      const regex = toRegExp(realistic.rules[rule]);
       const root = parsed(parse(input));
       expect([root.span.start, root.span.end]).toEqual([0, input.length]);
       for (const node of nodes(root))
@@ -593,10 +593,10 @@ describe("the realistic grammar", () => {
   );
 
   test("an IPv4 octet picks the alternative regex would", () => {
-    const root = parsed(toParser(realistic, "ipv4")("255.25.2.0"));
+    const root = parsed(toParser(realistic.rules.ipv4)("255.25.2.0"));
     const octets = root.children
       .filter(
-        (child): child is AstOf<typeof realistic, "decOctet"> =>
+        (child): child is AstOf<typeof realistic.rules.decOctet> =>
           child.rule === "decOctet",
       )
       .map(({ children }) => children.alternative);
@@ -606,26 +606,28 @@ describe("the realistic grammar", () => {
 
 describe("grammars that arrive as data", () => {
   test("a JSON round trip parses to the same tree", () => {
-    const data = JSON.parse(JSON.stringify(realistic)) as Grammar;
+    const data = JSON.parse(JSON.stringify(realistic)) as GrammarData;
     const input = "2026-11-15T09:30:00.5-08:00";
-    expect(plain(parsed(toParser(data, "timestamp")(input)))).toEqual(
-      plain(parsed(toParser(realistic, "timestamp")(input))),
+    expect(plain(parsed(toParser(enter(data, "timestamp"))(input)))).toEqual(
+      plain(parsed(toParser(realistic.rules.timestamp)(input))),
     );
   });
 
-  test("an unknown rule name throws UnknownRuleError", () => {
+  test("an entry that names no rule throws UnknownRuleError", () => {
     const error = attest.throws(AsterError.UnknownRuleError, () =>
-      // @ts-expect-error `nope` is not a rule of this grammar
-      toParser(date, "nope"),
+      toParser(enter(date, "nope")),
     );
     expect(error.rule).toBe("nope");
   });
 
   test("an invalid rule is rejected as .define() would reject it", () => {
-    const broken: Grammar = {
-      rules: [{ name: "bad", body: { kind: "range", from: "z", to: "a" } }],
+    const broken: GrammarData = {
+      entry: "bad",
+      definitions: [
+        { name: "bad", body: { kind: "range", from: "z", to: "a" } },
+      ],
     };
-    attest.throws(AsterError.InvalidRangeError, () => toParser(broken, "bad"));
+    attest.throws(AsterError.InvalidRangeError, () => toParser(broken));
   });
 });
 
@@ -637,12 +639,7 @@ describe("size", () => {
   test("a body nested a hundred thousand levels deep parses", () => {
     const DEPTH = 100_000;
     const body = deep(DEPTH);
-    const parse = toParser(
-      grammar()
-        .define("deep", () => body)
-        .compose(),
-      "deep",
-    );
+    const parse = toParser(grammar().compose("deep", () => body));
 
     /**
      * The children nest one `[x, inner]` tuple per level, down to `"ab"`.
@@ -666,7 +663,7 @@ describe("size", () => {
     const input = `${"a".repeat(100_000)}!`;
     for (const anchored of ["end", false] as const) {
       const started = performance.now();
-      const result = toParser(composed, "letters", { anchored })(input);
+      const result = toParser(composed.rules.letters, { anchored })(input);
       expect(performance.now() - started).toBeLessThan(1_000);
       if (anchored === "end") expect(failedAt(result)).toBe(100_000);
       else
@@ -677,10 +674,7 @@ describe("size", () => {
   test("a body nested a hundred thousand levels deep is found inside text", () => {
     const body = deep(100_000);
     const parse = toParser(
-      grammar()
-        .define("deep", () => body)
-        .compose(),
-      "deep",
+      grammar().compose("deep", () => body),
       { anchored: false },
     );
     expect(parsed(parse("yyxab!")).span).toMatchObject({ start: 2, end: 5 });
@@ -694,7 +688,7 @@ describe("size", () => {
       .define("bits", ({ bit }) => oneOrMore(bit))
       .compose();
     const input = "01".repeat(COUNT / 2);
-    const root = parsed(toParser(composed, "bits")(input));
+    const root = parsed(toParser(composed.rules.bits)(input));
     expect(root.children).toHaveLength(COUNT);
     expect(root.children[COUNT - 1]?.span).toMatchObject({
       start: COUNT - 1,

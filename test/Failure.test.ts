@@ -37,7 +37,7 @@ const date = grammar()
   .compose();
 
 describe("what was expected", () => {
-  const parse = toParser(date, "date");
+  const parse = toParser(date.rules.date);
   const cases: readonly (readonly [string, readonly Expectation[], string])[] =
     [
       /** The outermost rule starting at the failure, not the digit inside it. */
@@ -60,11 +60,11 @@ describe("what was expected", () => {
   });
 
   test("alternatives are listed in preference order, without duplicates", () => {
-    const parse = toParser(realistic, "timestamp");
+    const parse = toParser(realistic.rules.timestamp);
     expect(rejected(parse("2026-11-15T09:30:00")).message).toBe(
       "Expected fraction or offset at 1:20, found end of input.",
     );
-    const log = toParser(realistic, "logLine");
+    const log = toParser(realistic.rules.logLine);
     const failure = rejected(
       log("2026-11-15T09:30:00Z INFO 10.0.0.1 https://x 1.2 -- hi"),
     );
@@ -79,7 +79,7 @@ describe("what was expected", () => {
         sequence([literal("<"), zeroOrMore(either(a, b)), literal(">")]),
       )
       .compose();
-    expect(rejected(toParser(composed, "rule")("<x")).message).toBe(
+    expect(rejected(toParser(composed.rules.rule)("<x")).message).toBe(
       'Expected a, b, or ">" at 1:2, found "x".',
     );
   });
@@ -93,7 +93,7 @@ describe("what was expected", () => {
         ]),
       )
       .compose();
-    const failure = rejected(toParser(composed, "rule")("?"));
+    const failure = rejected(toParser(composed.rules.rule)("?"));
     expect(failure.expected).toEqual([
       characters(["-", "-"], ["a", "c"], ["x", "z"]),
     ]);
@@ -110,7 +110,7 @@ describe("what was expected", () => {
         ]),
       )
       .compose();
-    const failure = rejected(toParser(composed, "rule")("<>"));
+    const failure = rejected(toParser(composed.rules.rule)("<>"));
     expect(failure.expected).toEqual([
       characters(["\u{0}", "="], ["?", "["], ["]", "\u{10FFFF}"]),
     ]);
@@ -121,7 +121,7 @@ describe("what was expected", () => {
     const composed = grammar()
       .define("rule", () => except(range("\u{80}", "\u{10FFFF}")))
       .compose();
-    expect(rejected(toParser(composed, "rule")("é")).message).toBe(
+    expect(rejected(toParser(composed.rules.rule)("é")).message).toBe(
       'Expected [\\u0000-\\u007f] at 1:1, found "é".',
     );
   });
@@ -132,7 +132,7 @@ describe("what was expected", () => {
         sequence([zeroOrMore(except(literal('"'))), literal('"')]),
       )
       .compose();
-    expect(rejected(toParser(composed, "rule")("ab")).message).toBe(
+    expect(rejected(toParser(composed.rules.rule)("ab")).message).toBe(
       "Expected any character at 1:3, found end of input.",
     );
   });
@@ -142,7 +142,7 @@ describe("what was expected", () => {
       .define("digit", () => range("0", "9"))
       .define("number", ({ digit }) => oneOrMore(digit))
       .compose();
-    const failure = rejected(toParser(composed, "number")("12a"));
+    const failure = rejected(toParser(composed.rules.number)("12a"));
     expect(failure.expected).toEqual([rule("digit"), end]);
     expect(failure.message).toBe(
       'Expected digit or end of input at 1:3, found "a".',
@@ -151,7 +151,7 @@ describe("what was expected", () => {
 });
 
 describe("where it failed", () => {
-  const parse = toParser(date, "date");
+  const parse = toParser(date.rules.date);
 
   test("the span covers the character found", () => {
     const failure = rejected(parse("2026-1x"));
@@ -181,7 +181,7 @@ describe("where it failed", () => {
         sequence([word, zeroOrMore(sequence([literal("\n"), word]))]),
       )
       .compose();
-    const failure = rejected(toParser(composed, "lines")("ab\n😀😀c?"));
+    const failure = rejected(toParser(composed.rules.lines)("ab\n😀😀c?"));
     expect(failure.span.position()).toEqual({
       start: { line: 2, column: 4 },
       end: { line: 2, column: 5 },
@@ -239,7 +239,7 @@ describe("the nearest miss", () => {
     "anchored: %p, on %p",
     ({ row: [anchored, input, message] }) => {
       expect(
-        rejected(toParser(domains, "domain", { anchored })(input)).message,
+        rejected(toParser(domains.rules.domain, { anchored })(input)).message,
       ).toBe(message);
     },
   );
@@ -254,7 +254,7 @@ describe("the nearest miss", () => {
       )
       .compose();
     const failure = rejected(
-      toParser(composed, "pair", { anchored: false })("axc"),
+      toParser(composed.rules.pair, { anchored: false })("axc"),
     );
     expect(failure.span).toMatchObject({ start: 1, end: 2 });
     expect(failure.expected).toEqual([characters(["b", "b"])]);
