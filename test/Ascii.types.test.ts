@@ -8,16 +8,7 @@ import {
   type Node,
 } from "@ghostry/aster";
 import * as ascii from "@ghostry/aster/ascii";
-
-/**
- * Compile-time assertions — see `Grammar.types.test.ts` for why
- * `Equal`/`Expect` are shaped this way.
- */
-type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
-    ? true
-    : false;
-type Expect<_ extends true> = true;
+import type { Equals, Expect } from "@ghostry/harness";
 
 const lexicon = grammar()
   .define("identifier", () => sequence([ascii.letter, zeroOrMore(ascii.word)]))
@@ -38,31 +29,31 @@ type Lexicon = typeof lexicon;
 /** Every class contributes its characters, never an `{ alternative }` record. */
 export type AsciiAssertions = [
   Expect<
-    Equal<
+    Equals<
       AstOf<Lexicon["rules"]["identifier"]>["children"],
       readonly [string, readonly string[]]
     >
   >,
-  Expect<Equal<AstOf<Lexicon["rules"]["hex"]>, Node<"hex", string>>>,
+  Expect<Equals<AstOf<Lexicon["rules"]["hex"]>, Node<"hex", string>>>,
   Expect<
-    Equal<
+    Equals<
       AstOf<Lexicon["rules"]["byte"]>["children"],
       readonly Node<"hex", string>[]
     >
   >,
   Expect<
-    Equal<
+    Equals<
       AstOf<Lexicon["rules"]["gap"]>["children"],
       readonly ("\t" | "\n" | "\v" | "\f" | "\r" | " ")[]
     >
   >,
   Expect<
-    Equal<
+    Equals<
       AstOf<Lexicon["rules"]["line"]>["children"],
       readonly ["x", "\r\n" | "\n" | "\r"]
     >
   >,
-  Expect<Equal<AstOf<Lexicon["rules"]["indent"]>["children"], "\t" | " ">>,
+  Expect<Equals<AstOf<Lexicon["rules"]["indent"]>["children"], "\t" | " ">>,
 ];
 
 /**
@@ -72,20 +63,22 @@ export type AsciiAssertions = [
  */
 export type CaselessAssertions = [
   Expect<
-    Equal<
+    Equals<
       AstOf<Lexicon["rules"]["urn"]>["children"],
       readonly ["U" | "u", "R" | "r", "N" | "n", ":"]
     >
   >,
   Expect<
-    Equal<
+    Equals<
       AstOf<Lexicon["rules"]["runs"]>["children"],
       readonly ["A" | "a", "😀--", "B" | "b"]
     >
   >,
   Expect<
-    Equal<AstOf<Lexicon["rules"]["kelvin"]>["children"], readonly ["\u212A"]>
+    Equals<AstOf<Lexicon["rules"]["kelvin"]>["children"], readonly ["\u212A"]>
   >,
-  Expect<Equal<AstOf<Lexicon["rules"]["nothing"]>["children"], readonly []>>,
-  Expect<Equal<AstOf<Lexicon["rules"]["wide"]>["children"], readonly string[]>>,
+  Expect<Equals<AstOf<Lexicon["rules"]["nothing"]>["children"], readonly []>>,
+  Expect<
+    Equals<AstOf<Lexicon["rules"]["wide"]>["children"], readonly string[]>
+  >,
 ];

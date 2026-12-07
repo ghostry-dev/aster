@@ -7,20 +7,11 @@ import {
   type Node,
 } from "@ghostry/aster";
 import type { Expr, Kind } from "@ghostry/aster/unstable-ir";
-
-/**
- * Compile-time assertions — see `Grammar.types.test.ts` for why
- * `Equal`/`Expect` are shaped this way.
- */
-type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
-    ? true
-    : false;
-type Expect<_ extends true> = true;
+import type { Equals, Expect } from "@ghostry/harness";
 
 export type KindAssertions = [
   Expect<
-    Equal<
+    Equals<
       Kind,
       | "literal"
       | "range"
@@ -78,10 +69,10 @@ const bounded = grammar()
  */
 export type RepeatAssertions = [
   Expect<
-    Equal<
+    Equals<
       AstOf<typeof bounded.rules.triple>["children"],
       readonly Node<"digit", string>[]
     >
   >,
-  Expect<Equal<AstOf<typeof bounded.rules.bangs>["children"], readonly "!"[]>>,
+  Expect<Equals<AstOf<typeof bounded.rules.bangs>["children"], readonly "!"[]>>,
 ];

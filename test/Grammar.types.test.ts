@@ -19,19 +19,9 @@ import {
   type RuleNames,
   type RuleRef,
 } from "@ghostry/aster";
+import type { Equals, Expect } from "@ghostry/harness";
 
 const { toParser } = initialize();
-
-/**
- * Compile-time assertions. `Equal` compares through deferred generic
- * signatures, which distinguishes `any`, `readonly` and optional modifiers that
- * a mutual `extends` check would let through.
- */
-type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
-    ? true
-    : false;
-type Expect<_ extends true> = true;
 
 const date = grammar()
   .define("digit", () => range("0", "9"))
@@ -71,7 +61,7 @@ const parseDate = toParser(date.rules.date);
 
 export type Assertions = [
   Expect<
-    Equal<
+    Equals<
       RuleNames<Grammar>,
       | "digit"
       | "dash"
@@ -86,20 +76,20 @@ export type Assertions = [
     >
   >,
   /** a range → the matched text; a literal → its value. */
-  Expect<Equal<AstOf<Grammar["rules"]["digit"]>, DigitNode>>,
-  Expect<Equal<AstOf<Grammar["rules"]["dash"]>, Node<"dash", "-">>>,
+  Expect<Equals<AstOf<Grammar["rules"]["digit"]>, DigitNode>>,
+  Expect<Equals<AstOf<Grammar["rules"]["dash"]>, Node<"dash", "-">>>,
   /** a literal whose value is only known at runtime → any string. */
-  Expect<Equal<AstOf<typeof dynamic.rules.word>, Node<"word", string>>>,
+  Expect<Equals<AstOf<typeof dynamic.rules.word>, Node<"word", string>>>,
   /** sequence → a tuple; a reference → that rule's node. */
   Expect<
-    Equal<
+    Equals<
       AstOf<Grammar["rules"]["year"]>,
       Node<"year", readonly [DigitNode, DigitNode, DigitNode, DigitNode]>
     >
   >,
   /** either → the alternative's index beside its value. */
   Expect<
-    Equal<
+    Equals<
       AstOf<Grammar["rules"]["sign"]>,
       Node<
         "sign",
@@ -110,10 +100,10 @@ export type Assertions = [
   >,
   /** an either of literals → their union, narrowed by the index. */
   Expect<
-    Equal<AstOf<Grammar["rules"]["sign"]>["children"]["value"], "+" | "-">
+    Equals<AstOf<Grammar["rules"]["sign"]>["children"]["value"], "+" | "-">
   >,
   Expect<
-    Equal<
+    Equals<
       Extract<
         AstOf<Grammar["rules"]["sign"]>["children"],
         { alternative: 1 }
@@ -123,7 +113,7 @@ export type Assertions = [
   >,
   /** optional → the value or undefined. */
   Expect<
-    Equal<
+    Equals<
       AstOf<Grammar["rules"]["offset"]>["children"],
       | readonly [
           AstOf<Grammar["rules"]["sign"]>,
@@ -134,22 +124,24 @@ export type Assertions = [
   >,
   /** repetition → every iteration. */
   Expect<
-    Equal<AstOf<Grammar["rules"]["digits"]>["children"], readonly DigitNode[]>
+    Equals<AstOf<Grammar["rules"]["digits"]>["children"], readonly DigitNode[]>
   >,
-  Expect<Equal<AstOf<Grammar["rules"]["padding"]>["children"], readonly " "[]>>,
+  Expect<
+    Equals<AstOf<Grammar["rules"]["padding"]>["children"], readonly " "[]>
+  >,
   /** an exact count → the same iterations as equal bounds. */
   Expect<
-    Equal<
+    Equals<
       AstOf<typeof counted.rules.exact>["children"],
       AstOf<typeof counted.rules.bounded>["children"]
     >
   >,
   Expect<
-    Equal<AstOf<typeof counted.rules.exact>["children"], readonly DigitNode[]>
+    Equals<AstOf<typeof counted.rules.exact>["children"], readonly DigitNode[]>
   >,
   /** references compose through several levels. */
   Expect<
-    Equal<
+    Equals<
       AstOf<Grammar["rules"]["date"]>["children"],
       readonly [
         AstOf<Grammar["rules"]["year"]>,
@@ -161,7 +153,7 @@ export type Assertions = [
   >,
   /** a literal inline in a sequence → its value. */
   Expect<
-    Equal<
+    Equals<
       AstOf<Grammar["rules"]["time"]>["children"],
       readonly [
         AstOf<Grammar["rules"]["month"]>,
@@ -172,29 +164,29 @@ export type Assertions = [
   >,
   /** a parser returns the rule's node. */
   Expect<
-    Equal<
+    Equals<
       ReturnType<typeof parseDate>,
       ParseResult<AstOf<Grammar["rules"]["date"]>>
     >
   >,
   /** a grammar whose shape is not known statically has unknown children. */
-  Expect<Equal<AstOf<AnyGrammar["rules"][string]>, Node<string, unknown>>>,
-  Expect<Equal<AstOf<GrammarData>, Node<string, unknown>>>,
+  Expect<Equals<AstOf<AnyGrammar["rules"][string]>, Node<string, unknown>>>,
+  Expect<Equals<AstOf<GrammarData>, Node<string, unknown>>>,
   /** compose(name, build) → the grammar's entry, read by AstOf and toParser. */
-  Expect<Equal<(typeof entered)["entry"], "pair">>,
-  Expect<Equal<RuleNames<typeof entered>, "digit" | "pair">>,
+  Expect<Equals<(typeof entered)["entry"], "pair">>,
+  Expect<Equals<RuleNames<typeof entered>, "digit" | "pair">>,
   Expect<
-    Equal<AstOf<typeof entered>, Node<"pair", readonly [DigitNode, DigitNode]>>
+    Equals<AstOf<typeof entered>, Node<"pair", readonly [DigitNode, DigitNode]>>
   >,
   Expect<
-    Equal<ReturnType<typeof parsePair>, ParseResult<AstOf<typeof entered>>>
+    Equals<ReturnType<typeof parsePair>, ParseResult<AstOf<typeof entered>>>
   >,
   /** each rule is the grammar entered there. */
-  Expect<Equal<(typeof entered.rules.digit)["entry"], "digit">>,
-  Expect<Equal<AstOf<typeof entered.rules.digit>, DigitNode>>,
-  Expect<Equal<typeof entered.rules.pair, typeof entered>>,
+  Expect<Equals<(typeof entered.rules.digit)["entry"], "digit">>,
+  Expect<Equals<AstOf<typeof entered.rules.digit>, DigitNode>>,
+  Expect<Equals<typeof entered.rules.pair, typeof entered>>,
   /** compose() → no entry rule. */
-  Expect<Equal<(typeof date)["entry"], never>>,
+  Expect<Equals<(typeof date)["entry"], never>>,
 ];
 
 const unions = grammar()
@@ -221,12 +213,12 @@ type Unions = typeof unions;
 
 export type UnionAssertions = [
   /** a union of literals → their values, with no index. */
-  Expect<Equal<AstOf<Unions["rules"]["sign"]>["children"], "+" | "-">>,
+  Expect<Equals<AstOf<Unions["rules"]["sign"]>["children"], "+" | "-">>,
   /** a union of ranges → the matched text. */
-  Expect<Equal<AstOf<Unions["rules"]["hex"]>["children"], string>>,
+  Expect<Equals<AstOf<Unions["rules"]["hex"]>["children"], string>>,
   /** references and sequences keep their own shapes, untagged. */
   Expect<
-    Equal<
+    Equals<
       AstOf<Unions["rules"]["mixed"]>["children"],
       | Node<"digit", string>
       | Node<"pair", readonly ["a", "b"]>
@@ -235,7 +227,7 @@ export type UnionAssertions = [
   >,
   /** an either inside a union stays tagged, and a union inside a union is flat. */
   Expect<
-    Equal<
+    Equals<
       AstOf<Unions["rules"]["nested"]>["children"],
       | { readonly alternative: 0; readonly value: "a" }
       | { readonly alternative: 1; readonly value: "b" }
@@ -245,14 +237,16 @@ export type UnionAssertions = [
   >,
   /** a union inside an either is that alternative's value. */
   Expect<
-    Equal<
+    Equals<
       AstOf<Unions["rules"]["tagged"]>["children"],
       | { readonly alternative: 0; readonly value: "a" | "b" }
       | { readonly alternative: 1; readonly value: "c" }
     >
   >,
   /** each iteration of a repeated union is its value. */
-  Expect<Equal<AstOf<Unions["rules"]["hexes"]>["children"], readonly string[]>>,
+  Expect<
+    Equals<AstOf<Unions["rules"]["hexes"]>["children"], readonly string[]>
+  >,
 ];
 
 const excepts = grammar()
@@ -268,20 +262,23 @@ type Excepts = typeof excepts;
 
 export type ExceptAssertions = [
   /** an except → the matched text, whatever it excludes. */
-  Expect<Equal<AstOf<Excepts["rules"]["char"]>["children"], string>>,
+  Expect<Equals<AstOf<Excepts["rules"]["char"]>["children"], string>>,
   Expect<
-    Equal<
+    Equals<
       AstOf<Excepts["rules"]["chars"]>["children"],
       readonly Node<"char", string>[]
     >
   >,
   Expect<
-    Equal<AstOf<Excepts["rules"]["inline"]>["children"], readonly ["<", string]>
+    Equals<
+      AstOf<Excepts["rules"]["inline"]>["children"],
+      readonly ["<", string]
+    >
   >,
   /** in a union, its text absorbs a literal beside it. */
-  Expect<Equal<AstOf<Excepts["rules"]["untagged"]>["children"], string>>,
+  Expect<Equals<AstOf<Excepts["rules"]["untagged"]>["children"], string>>,
   Expect<
-    Equal<
+    Equals<
       AstOf<Excepts["rules"]["tagged"]>["children"],
       | { readonly alternative: 0; readonly value: string }
       | { readonly alternative: 1; readonly value: "a" }
@@ -357,12 +354,12 @@ const chain = grammar()
 type ChainVocabulary = Parameters<Parameters<typeof chain.define>[1]>[0];
 
 /**
- * `Equal` tells `{ a } & { b }` apart from `{ a; b }`, so matching the flat
+ * `Equals` tells `{ a } & { b }` apart from `{ a; b }`, so matching the flat
  * literal below is what shows no intersection built up.
  */
 export type FlatAssertions = [
   Expect<
-    Equal<
+    Equals<
       ChainVocabulary,
       {
         readonly r0: RuleRef<"r0">;
