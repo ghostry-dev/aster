@@ -1,3 +1,4 @@
+import { anchors, emit } from "#internal/Emit";
 import {
   AsterError,
   either,
@@ -17,14 +18,13 @@ import {
   type PatternOptions,
   type RuleNames,
 } from "@ghostry/aster";
-import type { Expr } from "@ghostry/aster/unstable-ir";
 import { anyCharacter } from "@ghostry/aster/unicode";
-import { anchors, emit } from "#internal/Emit";
+import type { Expr } from "@ghostry/aster/unstable-ir";
 import { checkSync } from "recheck";
-import { attest, describe, expect, test } from "./index.ts";
 import { deep } from "./fixtures/deep.ts";
 import { enter } from "./fixtures/entry.ts";
 import { growth, machine } from "./fixtures/runs.ts";
+import { attest, describe, expect, test } from "./index.ts";
 import { realistic } from "./stress/Realistic.ts";
 
 /**
@@ -874,6 +874,72 @@ describe("repeated runs", () => {
           + `do not accept ${JSON.stringify(value)} for "${option}".`,
       );
     }
+  });
+});
+
+/**
+ * Under `u` and `v`, a lone high surrogate written right before a lone low one
+ * is read as one code point, so no input has the two in a row. A pattern that
+ * needs them that way never matches there, and an ambiguity that needs them is
+ * not one: the look-ahead rules the pair out, so verdicts and attacks are about
+ * inputs that exist.
+ */
+describe("surrogates", () => {
+  const high = literal("\uD83D");
+  const low = literal("\uDE00");
+  const halves = grammar()
+    .define("highThenLow", () => oneOrMore(sequence([high, high, high, low])))
+    .define("lowThenHigh", () => oneOrMore(sequence([low, high])))
+    .define("pairs", () =>
+      zeroOrMore(either(sequence([high, low]), sequence([high, low]))),
+    )
+    .define("highs", () => zeroOrMore(either(high, sequence([high, high]))))
+    .define("lowsThenHigh", () =>
+      sequence([zeroOrMore(either(low, sequence([low, low]))), high]),
+    )
+    .compose();
+  type Half = RuleNames<typeof halves>;
+
+  test.each([
+    ["highThenLow", "end", "linear"],
+    ["lowThenHigh", "end", "linear"],
+    ["pairs", true, "linear"],
+    ["pairs", "end", "linear"],
+    ["highs", true, "exponential"],
+    ["lowsThenHigh", true, "exponential"],
+  ] as const satisfies readonly (readonly [Half, Anchored, string])[])(
+    "%s, anchored: %p, is %s",
+    ({ row: [rule, anchored, complexity] }) => {
+      expect(analyze(halves.rules[rule], { anchored }).complexity).toBe(
+        complexity,
+      );
+    },
+  );
+
+  test("a pair the engine reads as one code point never matches", () => {
+    const regex = toRegExp(halves.rules.pairs);
+    expect(regex.test("\uD83D\uDE00")).toBe(false);
+    expect(regex.test("")).toBe(true);
+  });
+
+  test("attacks keep the halves apart, so they are slow in the engine", () => {
+    for (const rule of ["highs", "lowsThenHigh"] as const) {
+      const found = analyze(halves.rules[rule]);
+      if (found.complexity === "linear") throw new Error(`${rule} is linear`);
+      const { prefix, pump, suffix } = found.attack;
+      const input = prefix + pump + pump + suffix;
+      expect(/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(input)).toBe(false);
+      expect(
+        slowsAt(toRegExp(halves.rules[rule]), found.attack, (n) => n + 1, 60),
+      ).toBeDefined();
+    }
+  });
+
+  test("where every set takes all surrogates or none, nothing changes", () => {
+    const any = grammar().compose("any", () =>
+      sequence([zeroOrMore(anyCharacter), zeroOrMore(anyCharacter), b]),
+    );
+    expect(analyze(any)).toMatchObject({ complexity: "polynomial", degree: 2 });
   });
 });
 

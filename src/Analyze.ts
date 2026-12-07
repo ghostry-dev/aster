@@ -1,4 +1,10 @@
-import { contains, intersect, merge, type CodePointSet } from "./CodePoints.ts";
+import {
+  complement,
+  contains,
+  intersect,
+  merge,
+  type CodePointSet,
+} from "./CodePoints.ts";
 import type { Anchors, Regex } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
 import type { Analysis, Attack } from "./Types.ts";
@@ -757,11 +763,24 @@ class Budget {
  * code points in one atom behave the same everywhere. Each state remembers the
  * step that first reached it, so a shortest input with a given look-ahead can
  * be read back as an attack's suffix.
+ *
+ * No input has a lone high surrogate right before a lone low one: written in a
+ * string, the two are one code point, and that is how the engine reads them.
+ * Where the pattern tells surrogates apart, a state also says whether the input
+ * from there starts with a low surrogate, and a high one never steps back to a
+ * state that does. The forward search only steps where a look-ahead steps back,
+ * so it never takes the pair, and neither does an attack read off it. Where
+ * every set takes all surrogates or none, any of them can stand for another,
+ * and a run of high ones is a real input, so nothing changes.
  */
 class Lookahead {
   readonly #automaton: Automaton;
   readonly #atoms: readonly (readonly [number, number])[];
   readonly #members: ReadonlySet<number>[] = [];
+  /**
+   * Whether the input from there starts with a lone low surrogate.
+   */
+  readonly #low: boolean[] = [];
   /**
    * `#back[look].get(atom)`: every look-ahead that `atom` steps back to `look`
    * from, which is what the input after that atom can have.
@@ -775,36 +794,46 @@ class Lookahead {
 
   constructor(automaton: Automaton, anchoredEnd: boolean, budget: Budget) {
     this.#automaton = automaton;
-    this.#atoms = atoms(automaton);
+    const { cut, surrogates } = atoms(automaton);
+    this.#atoms = cut;
     const { accept } = automaton;
     const ids = new Map<string, number>();
     const intern = (
       members: readonly number[],
+      low: boolean,
       parent: { readonly from: number; readonly char: number } | null,
     ): number => {
-      const key = members.join(",");
+      const key = `${low ? "low:" : ""}${members.join(",")}`;
       const known = ids.get(key);
       if (known !== undefined) return known;
       budget.spend();
       const id = this.#members.length;
       ids.set(key, id);
       this.#members.push(new Set(members));
+      this.#low.push(low);
       this.#back.push(new Map());
       this.#parent.push(parent);
       return id;
     };
-    intern([accept], null);
+    intern([accept], false, null);
     for (let look = 0; look < this.#members.length; look += 1) {
       const before = this.#before(this.#members[look] ?? new Set());
+      const afterLow = this.#low[look] ?? false;
       this.#atoms.forEach((atom, index) => {
         budget.spend();
+        const [from] = atom;
+        if (surrogates && afterLow && from >= 0xd800 && from <= 0xdbff) return;
         const members = before.filter((state) =>
           contains(automaton.set(state), atom[0]),
         );
         if (!anchoredEnd) members.push(accept);
         members.sort((x, y) => x - y);
         const step = { from: look, char: representative([atom]) };
-        const to = intern(members, step);
+        const to = intern(
+          members,
+          surrogates && from >= 0xdc00 && from <= 0xdfff,
+          step,
+        );
         /**
          * Any atom from the same look-ahead gives as short a suffix, so prefer
          * one that reads.
@@ -913,9 +942,15 @@ class Lookahead {
 
 /**
  * The ranges into which every `char` state's set cuts the code points, in order
- * and covering all of them.
+ * and covering all of them, and whether any set tells surrogates apart: cuts
+ * one inside the range of them. If so, the high and low halves are cut apart
+ * too, so that the look-ahead can keep a high one from coming right before a
+ * low one.
  */
-function atoms(automaton: Automaton): (readonly [number, number])[] {
+function atoms(automaton: Automaton): {
+  readonly cut: (readonly [number, number])[];
+  readonly surrogates: boolean;
+} {
   const cuts = new Set<number>([0]);
   for (const state of automaton.states)
     if (state.op === "char")
@@ -923,11 +958,16 @@ function atoms(automaton: Automaton): (readonly [number, number])[] {
         cuts.add(from);
         if (to < 0x10ffff) cuts.add(to + 1);
       }
+  const surrogates = [...cuts].some((at) => at > 0xd800 && at < 0xe000);
+  if (surrogates) for (const at of [0xd800, 0xdc00, 0xe000]) cuts.add(at);
   const sorted = [...cuts].sort((x, y) => x - y);
-  return sorted.map((from, index) => [
-    from,
-    (sorted[index + 1] ?? 0x110000) - 1,
-  ]);
+  return {
+    cut: sorted.map((from, index) => [
+      from,
+      (sorted[index + 1] ?? 0x110000) - 1,
+    ]),
+    surrogates,
+  };
 }
 
 function printable(point: number): boolean {
@@ -1609,11 +1649,17 @@ function route(
 
 /**
  * A code point from a set to put in an attack string: a printable ASCII one
- * where the set has one, so attacks are readable, and otherwise its first.
+ * where the set has one, so attacks are readable, and otherwise its first that
+ * is not a surrogate, since a lone surrogate can join its neighbor in the
+ * string into one code point.
  */
 function representative(points: CodePointSet): number {
   for (const [from, to] of points)
     if (to >= 0x21 && from <= 0x7e) return Math.max(from, 0x21);
+  for (const [from, to] of points) {
+    if (from < 0xd800 || from > 0xdfff) return from;
+    if (to > 0xdfff) return 0xe000;
+  }
   return points[0]?.[0] ?? 0;
 }
 
@@ -1661,15 +1707,17 @@ function attack(automaton: Automaton, at: number, pump: string): Attack {
 
 /**
  * The first code point no range of `used` contains, as a string, or `""` if
- * every code point is used.
+ * every code point is used. A surrogate only if nothing else is free, since a
+ * lone one can join the pump before it into one code point.
  */
 function unused(used: CodePointSet): string {
-  let candidate = 0;
-  for (const [from, to] of used) {
-    if (from > candidate) break;
-    candidate = Math.max(candidate, to + 1);
+  const free = complement(used);
+  for (const [from, to] of free) {
+    if (from < 0xd800 || from > 0xdfff) return String.fromCodePoint(from);
+    if (to > 0xdfff) return String.fromCodePoint(0xe000);
   }
-  return candidate > 0x10ffff ? "" : String.fromCodePoint(candidate);
+  const [first] = free;
+  return first === undefined ? "" : String.fromCodePoint(first[0]);
 }
 
 /**

@@ -1,18 +1,17 @@
+import { anchors, emit, type Anchors } from "#internal/Emit";
+import { compile, type Program } from "#internal/NFA";
 import {
   AsterError,
   initialize,
   type Analysis,
   type GrammarData,
 } from "@ghostry/aster";
-import { compile, type Program } from "#internal/NFA";
 import { checkSync } from "recheck";
-import { expect, test } from "./index.ts";
-import { anchors, emit, type Anchors } from "#internal/Emit";
 import { ANCHORINGS, furthest } from "./fixtures/backtrack.ts";
 import { enter } from "./fixtures/entry.ts";
 import {
-  capturing,
   captured,
+  capturing,
   derived,
   plain,
   randomGrammar,
@@ -23,6 +22,7 @@ import {
 import { nearMisses, strings } from "./fixtures/inputs.ts";
 import { Random } from "./fixtures/random.ts";
 import { growth, machine as machineOf } from "./fixtures/runs.ts";
+import { expect, test } from "./index.ts";
 
 const { analyze, toPattern, toRegExp, toParser } = initialize({
   allowedComplexity: "exponential",
@@ -404,14 +404,6 @@ test(
             const witness = found.complexity === "linear" ? bound : found;
             if (witness.complexity !== "polynomial" || witness.degree > 3)
               continue;
-            /**
-             * An attack written as a string can fuse a lone high surrogate with
-             * a low one after it into one code point, which is not the input
-             * the analysis meant, so an attack with any surrogate, paired or
-             * not, is not measured.
-             */
-            const { prefix, pump, suffix } = witness.attack;
-            if (/[\uD800-\uDFFF]/.test(prefix + pump + suffix)) continue;
             let slope: number;
             try {
               slope = growth(machine, witness.attack, ends, repetition, 16);
