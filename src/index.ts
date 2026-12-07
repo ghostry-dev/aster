@@ -29,7 +29,8 @@ export { grammar } from "./Grammar.ts";
  * alternation's value alone.
  *
  * Predefined ASCII classes, such as `digit` and `hexDigit`, are on the
- * `@ghostry/aster/ascii` subpath.
+ * `@ghostry/aster/ascii` subpath, and grammars for common formats, such as
+ * `ipv4`, `uuid`, and `dateTime`, on `@ghostry/aster/formats`.
  */
 export {
   either,

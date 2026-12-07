@@ -5,6 +5,7 @@
     ".": "./src/index.ts",
     "./ascii": "./src/Ascii/index.ts",
     "./unicode": "./src/Unicode/index.ts",
+    "./formats": "./src/Formats/index.ts",
     "./unstable-ir": "./src/IR/index.ts"
   },
   "publish": { "include": ["src", "README.md", "LICENSE", "jsr.json"] }

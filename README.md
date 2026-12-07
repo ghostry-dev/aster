@@ -111,6 +111,23 @@ toPattern(version);
 
 `number` is written once and used three times, where the regex repeats it in full. TypeScript checks every rule name, so a typo is a type error rather than a regex that quietly matches something else. Common classes such as `digit` and `hexDigit` come ready-made from `@ghostry/aster/ascii`, along with `caseless("urn:uuid:")` for text in either case, and Unicode `whitespace` (JS `\s`) from `@ghostry/aster/unicode`, `union` gives back the character a tag matched rather than which alternative it was, and `except` is a negated class: `except(literal('"'))` is `[^"]`. See [Defining grammars](https://docs.ghostry.dev/aster/guides/grammars).
 
+## Common formats, ready-made
+
+IP addresses and prefixes, MAC addresses, ports, host names, email addresses, URIs, UUIDs of every version, ObjectIds, ULIDs, Nano IDs, RFC 3339 timestamps and durations, semantic versions, hex colors, base64, JSON Pointers, and E.164 phone numbers come ready-made from `@ghostry/aster/formats`. Each is a grammar whose rules follow its specification's names, and each is linear, so `toRegExp` returns it under the default check:
+
+```ts
+import * as formats from "@ghostry/aster/formats";
+
+toRegExp(formats.uuidV4).test(crypto.randomUUID()); // true
+
+const stamp = toParser(formats.dateTime)("2026-12-05T23:20:50Z");
+if (stamp.ok) {
+  const [date, , time] = stamp.node.children;
+  date.children[0].text; // "2026"
+  time.text; // "23:20:50Z"
+}
+```
+
 ## Safe by default
 
 A backtracking regex engine can take exponential time on a pattern that matches the same input in many ways, such as `(?:\w+| )*`. `toPattern` and `toRegExp` analyze every pattern and throw rather than return one that can take superlinear time:

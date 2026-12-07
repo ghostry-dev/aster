@@ -42,6 +42,11 @@
       "import": "./dist/esm/Unicode/index.js",
       "default": "./dist/esm/Unicode/index.js"
     },
+    "./formats": {
+      "types": "./dist/types/Formats/index.d.ts",
+      "import": "./dist/esm/Formats/index.js",
+      "default": "./dist/esm/Formats/index.js"
+    },
     "./unstable-ir": {
       "types": "./dist/types/IR/index.d.ts",
       "import": "./dist/esm/IR/index.js",
