@@ -46,14 +46,14 @@ export {
 
 /**
  * Build the functions that consume a grammar: `toPattern`, `toRegExp`,
- * `toParser`, and `analyze`. `initialize()` with no config is safe by default:
- * `toPattern` and `toRegExp` throw `VulnerablePatternError` rather than return
- * a pattern a backtracking engine can take superlinear time on.
- * `allowedComplexity` raises that limit to polynomial patterns, or to
- * exponential ones, which turns it off; `analyze` reports either way, with an
- * attack string, and the parser is linear for every grammar. The analysis is
- * exact, accounting for the engine stopping at its first match, within
- * `analysisBudget` steps.
+ * `toRegExpArguments`, `toParser`, and `analyze`. `initialize()` with no config
+ * is safe by default: `toPattern`, `toRegExp`, and `toRegExpArguments` throw
+ * `VulnerablePatternError` rather than return a pattern a backtracking engine
+ * can take superlinear time on. `allowedComplexity` raises that limit to
+ * polynomial patterns, or to exponential ones, which turns it off; `analyze`
+ * reports either way, with an attack string, and the parser is linear for every
+ * grammar. The analysis is exact, accounting for the engine stopping at its
+ * first match, within `analysisBudget` steps.
  *
  * Patterns are pinned to both ends of the input unless `anchored` is `"start"`,
  * `"end"`, or `false`, written for the `v` flag and valid with the same meaning
@@ -63,6 +63,10 @@ export {
  * backtracking would pick as a typed {@link Node} tree with spans, and returns a
  * {@link ParseFailure} for an input that does not match: where the nearest miss
  * stopped, what was expected there, and a message with its line and column.
+ *
+ * `toRegExpArguments` returns the pattern and its flags as plain data, to
+ * spread into `new RegExp(...)`. A build-time macro can return it, so the
+ * safety check runs during the build and the bundle needs no aster code.
  */
 export { initialize } from "./Initialize.ts";
 
@@ -73,12 +77,12 @@ export { initialize } from "./Initialize.ts";
  * `UnknownReferenceError`, `InvalidRangeError`, `InvalidRepetitionError`,
  * `InvalidExclusionError`, `NoAlternativesError`, `NullableQuantifierError`,
  * and `InvalidExpressionError`, each naming the rule. `initialize` throws
- * `InvalidConfigError` for an option it does not accept. `toPattern`/`toRegExp`
- * throw `VulnerablePatternError` for a pattern slower than `allowedComplexity`,
- * and they, `toParser`, and `analyze` throw `InvalidOptionError` for an
- * `anchored` they do not accept. `toPattern`/`toRegExp`/`toParser`/`analyze`
- * throw `NoEntryRuleError` for a grammar with no entry rule and
- * `UnknownRuleError` for an entry that names no rule, plus any of the
+ * `InvalidConfigError` for an option it does not accept.
+ * `toPattern`/`toRegExp`/`toRegExpArguments` throw `VulnerablePatternError` for
+ * a pattern slower than `allowedComplexity`, and they, `toParser`, and
+ * `analyze` throw `InvalidOptionError` for an `anchored` they do not accept.
+ * Each of those five throws `NoEntryRuleError` for a grammar with no entry rule
+ * and `UnknownRuleError` for an entry that names no rule, plus any of the
  * `.define()` errors, for a grammar that arrived as data.
  */
 export { AsterError } from "./Error.ts";

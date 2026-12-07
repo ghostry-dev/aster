@@ -477,7 +477,7 @@ export type ParseResult<$Node> = ParseSuccess<$Node> | ParseFailure;
 export type Parser<$Node> = (input: string) => ParseResult<$Node>;
 
 /**
- * Options for `toPattern`, `toRegExp`, and `analyze`.
+ * Options for `toPattern`, `toRegExp`, `toRegExpArguments`, and `analyze`.
  */
 export interface PatternOptions {
   /**
@@ -576,12 +576,13 @@ export type Vulnerability = Exclude<
  */
 export interface Config {
   /**
-   * The slowest a pattern from `toPattern` or `toRegExp` may be in a
-   * backtracking regex engine, on the scale `analyze` reports. A slower one
-   * throws `VulnerablePatternError` instead. Defaults to `"linear"`, which
-   * rejects any superlinear pattern. `"polynomial"` rejects only exponential
-   * ones, and `"exponential"`, the worst there is, turns the check off.
-   * `analyze` reports either way, and the parser is linear for every grammar.
+   * The slowest a pattern from `toPattern`, `toRegExp`, or `toRegExpArguments`
+   * may be in a backtracking regex engine, on the scale `analyze` reports. A
+   * slower one throws `VulnerablePatternError` instead. Defaults to `"linear"`,
+   * which rejects any superlinear pattern. `"polynomial"` rejects only
+   * exponential ones, and `"exponential"`, the worst there is, turns the check
+   * off. `analyze` reports either way, and the parser is linear for every
+   * grammar.
    */
   readonly allowedComplexity?: "linear" | "polynomial" | "exponential";
 
@@ -627,6 +628,20 @@ export interface Initialized {
     grammar: $Grammar & HasEntry<$Grammar>,
     options?: PatternOptions,
   ): RegExp;
+
+  /**
+   * What `toRegExp` passes to the `RegExp` constructor: the `toPattern` source
+   * and its flags, so `new RegExp(...toRegExpArguments(grammar))` is
+   * `toRegExp(grammar)`. It is plain data that survives a JSON round trip,
+   * which is what a build-time macro can inline: computed at build time, it
+   * leaves the bundle a `RegExp` constructed from two strings, with the safety
+   * check already passed and no aster code. A macro cannot return the `RegExp`
+   * itself, since Bun inlines one as its string. Throws as `toPattern` does.
+   */
+  toRegExpArguments<$Grammar extends GrammarData>(
+    grammar: $Grammar & HasEntry<$Grammar>,
+    options?: PatternOptions,
+  ): readonly [pattern: string, flags: "v"];
 
   /**
    * A parser for the entry rule. It accepts exactly the strings `toRegExp`

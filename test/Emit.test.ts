@@ -28,7 +28,7 @@ import { realistic } from "./stress/Realistic.ts";
  */
 type Anchored = Exclude<PatternOptions["anchored"], undefined>;
 
-const { toPattern, toRegExp } = initialize();
+const { toPattern, toRegExp, toRegExpArguments } = initialize();
 
 const shapes = grammar()
   .define("digit", () => range("0", "9"))
@@ -155,6 +155,8 @@ describe("pattern shape", () => {
         // @ts-expect-error not an anchoring
         () => toRegExp(shapes.rules.word, { anchored: row }),
         // @ts-expect-error not an anchoring
+        () => toRegExpArguments(shapes.rules.word, { anchored: row }),
+        // @ts-expect-error not an anchoring
         () => initialize().analyze(shapes.rules.word, { anchored: row }),
         // @ts-expect-error not an anchoring
         () => initialize().toParser(shapes.rules.word, { anchored: row }),
@@ -163,7 +165,8 @@ describe("pattern shape", () => {
         expect(error.name).toBe("@ghostry/aster:InvalidOptionError");
         expect([error.option, error.value]).toEqual(["anchored", row]);
         expect(error.message).toBe(
-          `toPattern(), toRegExp(), toParser(), and analyze() do not accept `
+          `toPattern(), toRegExp(), toRegExpArguments(), toParser(), `
+            + `and analyze() do not accept `
             + `${JSON.stringify(row)} for "anchored".`,
         );
       }
@@ -183,6 +186,37 @@ describe("pattern shape", () => {
     const regex = toRegExp(shapes.rules.hex);
     expect(regex.flags).toBe("v");
     expect(regex.source).toBe(toPattern(shapes.rules.hex));
+  });
+
+  test.each([
+    true,
+    "start",
+    "end",
+    false,
+  ] as const satisfies readonly Anchored[])(
+    "toRegExpArguments, anchored: %p, is the source and flags toRegExp uses",
+    ({ row: anchored }) => {
+      const args = toRegExpArguments(shapes.rules.dotted, { anchored });
+      expect(args).toEqual([toPattern(shapes.rules.dotted, { anchored }), "v"]);
+      const regex = new RegExp(...args);
+      const compiled = toRegExp(shapes.rules.dotted, { anchored });
+      expect([regex.source, regex.flags]).toEqual([
+        compiled.source,
+        compiled.flags,
+      ]);
+    },
+  );
+
+  /**
+   * A build-time macro inlines its return value by serializing it, so the
+   * arguments must be plain data. A `RegExp` is not: Bun inlines one as its
+   * string.
+   */
+  test("toRegExpArguments is frozen plain data that survives JSON", () => {
+    const args = toRegExpArguments(realistic.rules.uri);
+    expect(Object.isFrozen(args)).toBe(true);
+    expect(Array.isArray(args)).toBe(true);
+    expect(JSON.parse(JSON.stringify(args))).toStrictEqual([...args]);
   });
 });
 
@@ -258,6 +292,7 @@ describe("grammars that arrive as data", () => {
     for (const call of [
       () => instance.toPattern(data),
       () => instance.toRegExp(data),
+      () => instance.toRegExpArguments(data),
       () => instance.toParser(data),
       () => instance.analyze(data),
     ]) {

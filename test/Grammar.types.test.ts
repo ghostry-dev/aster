@@ -21,7 +21,7 @@ import {
 } from "@ghostry/aster";
 import type { Equals, Expect } from "@ghostry/harness";
 
-const { toParser } = initialize();
+const { toParser, toRegExpArguments } = initialize();
 
 const date = grammar()
   .define("digit", () => range("0", "9"))
@@ -48,6 +48,7 @@ const entered = grammar()
   .define("digit", () => range("0", "9"))
   .compose("pair", ({ digit }) => sequence([digit, digit]));
 const parsePair = toParser(entered);
+const pairArguments = toRegExpArguments(entered);
 
 const counted = grammar()
   .define("digit", () => range("0", "9"))
@@ -178,6 +179,8 @@ export type Assertions = [
   Expect<
     Equals<AstOf<typeof entered>, Node<"pair", readonly [DigitNode, DigitNode]>>
   >,
+  /** toRegExpArguments → what to spread into the RegExp constructor. */
+  Expect<Equals<typeof pairArguments, readonly [string, "v"]>>,
   Expect<
     Equals<ReturnType<typeof parsePair>, ParseResult<AstOf<typeof entered>>>
   >,
@@ -319,13 +322,15 @@ export function rejected(wide: string): void {
   // @ts-expect-error `nope` is not a rule of this grammar
   void entered.rules.nope;
 
-  const { toPattern, toRegExp, analyze } = initialize();
+  const { toPattern, toRegExp, toRegExpArguments, analyze } = initialize();
   // @ts-expect-error a grammar composed without an entry rule has nothing to read
   toParser(date);
   // @ts-expect-error a grammar composed without an entry rule has nothing to read
   toPattern(date);
   // @ts-expect-error a grammar composed without an entry rule has nothing to read
   toRegExp(date);
+  // @ts-expect-error a grammar composed without an entry rule has nothing to read
+  toRegExpArguments(date);
   // @ts-expect-error a grammar composed without an entry rule has nothing to read
   analyze(date);
   toParser(date.rules.date);

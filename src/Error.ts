@@ -53,9 +53,10 @@ export namespace AsterError {
     }
   }
   /**
-   * Thrown by `toPattern()`, `toRegExp()`, `toParser()`, and `analyze()` when a
-   * grammar's `entry` names no rule in it. A grammar from `.compose()` always
-   * has its entry rule; this covers grammars that arrived as data.
+   * Thrown by `toPattern()`, `toRegExp()`, `toRegExpArguments()`, `toParser()`,
+   * and `analyze()` when a grammar's `entry` names no rule in it. A grammar
+   * from `.compose()` always has its entry rule; this covers grammars that
+   * arrived as data.
    */
   export class UnknownRuleError extends AsterError {
     constructor(
@@ -71,10 +72,11 @@ export namespace AsterError {
   }
 
   /**
-   * Thrown by `toPattern()`, `toRegExp()`, `toParser()`, and `analyze()` when a
-   * grammar has no entry rule, so there is no rule to read. The types reject a
-   * grammar composed without one; this covers grammars that arrived as data.
-   * Pass one of its rules instead, as `grammar.rules.name`.
+   * Thrown by `toPattern()`, `toRegExp()`, `toRegExpArguments()`, `toParser()`,
+   * and `analyze()` when a grammar has no entry rule, so there is no rule to
+   * read. The types reject a grammar composed without one; this covers grammars
+   * that arrived as data. Pass one of its rules instead, as
+   * `grammar.rules.name`.
    */
   export class NoEntryRuleError extends AsterError {
     constructor() {
@@ -288,10 +290,10 @@ export namespace AsterError {
   }
 
   /**
-   * Thrown by `toPattern` and `toRegExp` when the analysis finds the rule's
-   * pattern can take superlinear time in a backtracking regex engine, slower
-   * than `initialize({ allowedComplexity })` allows (only linear patterns, by
-   * default).
+   * Thrown by `toPattern`, `toRegExp`, and `toRegExpArguments` when the
+   * analysis finds the rule's pattern can take superlinear time in a
+   * backtracking regex engine, slower than `initialize({ allowedComplexity })`
+   * allows (only linear patterns, by default).
    */
   export class VulnerablePatternError extends AsterError {
     constructor(
@@ -355,10 +357,10 @@ export namespace AsterError {
   }
 
   /**
-   * Thrown by `toPattern`, `toRegExp`, `toParser`, and `analyze` when an option
-   * has a value they do not accept. A misspelled `anchored` is an error rather
-   * than a fallback, so it cannot silently pin a pattern to ends the caller did
-   * not ask for.
+   * Thrown by `toPattern`, `toRegExp`, `toRegExpArguments`, `toParser`, and
+   * `analyze` when an option has a value they do not accept. A misspelled
+   * `anchored` is an error rather than a fallback, so it cannot silently pin a
+   * pattern to ends the caller did not ask for.
    */
   export class InvalidOptionError extends AsterError {
     constructor(
@@ -374,7 +376,8 @@ export namespace AsterError {
       super();
       this.name = "@ghostry/aster:InvalidOptionError";
       this.message =
-        `toPattern(), toRegExp(), toParser(), and analyze() do not accept `
+        `toPattern(), toRegExp(), toRegExpArguments(), toParser(), `
+        + `and analyze() do not accept `
         + `${show(value)} for "${option}".`;
     }
   }

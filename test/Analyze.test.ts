@@ -477,6 +477,9 @@ describe("allowedComplexity", () => {
     attest.throws(AsterError.VulnerablePatternError, () =>
       strict.toRegExp(shapes.rules.nested),
     );
+    attest.throws(AsterError.VulnerablePatternError, () =>
+      strict.toRegExpArguments(shapes.rules.nested),
+    );
     expect(strict.toPattern(shapes.rules.letters)).toBe("^[a-z]+$");
   });
 

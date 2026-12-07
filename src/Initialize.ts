@@ -20,6 +20,13 @@ import type {
 const DEFAULT_BUDGET = 1_000_000;
 
 /**
+ * The flags every pattern is compiled with. Patterns are written for `v` and
+ * mean the same under `u`; `toRegExpArguments` is the one place that names
+ * them, so `toRegExp` cannot drift from what a build-time macro inlines.
+ */
+const FLAGS = "v";
+
+/**
  * How severe each complexity is. A pattern is rejected when it is more severe
  * than `allowedComplexity`, so allowing `"exponential"`, the worst there is,
  * turns the check off.
@@ -94,7 +101,13 @@ export function initialize(config: Config = {}): Initialized {
       return anchor(fragment, ends);
     },
     toRegExp(grammar: GrammarData, options) {
-      return new RegExp(instance.toPattern(grammar, options), "v");
+      return new RegExp(...instance.toRegExpArguments(grammar, options));
+    },
+    toRegExpArguments(grammar: GrammarData, options) {
+      return Object.freeze([
+        instance.toPattern(grammar, options),
+        FLAGS,
+      ] as const);
     },
     toParser<$Grammar extends GrammarData>(
       grammar: $Grammar,
