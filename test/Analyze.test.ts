@@ -18,10 +18,13 @@ import {
   type RuleNames,
 } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
+import { anyCharacter } from "@ghostry/aster/unicode";
+import { anchors, emit } from "#internal/Emit";
 import { checkSync } from "recheck";
 import { attest, describe, expect, test } from "./index.ts";
 import { deep } from "./fixtures/deep.ts";
 import { enter } from "./fixtures/entry.ts";
+import { growth, machine } from "./fixtures/runs.ts";
 import { realistic } from "./stress/Realistic.ts";
 
 /**
@@ -282,7 +285,7 @@ describe("verdicts", () => {
  * step can never hang the test, and by doubling for a polynomial one.
  */
 function slowsAt(
-  regex: RegExp,
+  regex: Pick<RegExp, "test">,
   { prefix, pump, suffix }: Attack,
   grow: (n: number) => number,
   limit: number,
@@ -628,6 +631,252 @@ describe("analysisBudget", () => {
   });
 });
 
+/**
+ * A regex with `g` or `y` runs one match after another: `replace` and
+ * `matchAll` search again from where each match ended, and a tokenizer calls
+ * `exec` at `lastIndex` in a loop. The safety check covers the whole run. The
+ * verdicts are checked against `cost` in `fixtures/runs.ts`, which counts the
+ * steps a backtracking engine takes on the emitted structure: on a finding's
+ * attack it grows with the degree found, and where the analysis says linear, it
+ * grows linearly even on the priority-free analysis's attack, the input most
+ * likely to be slow.
+ */
+const repeats = grammar()
+  .define("scan", () =>
+    sequence([a, optional(sequence([zeroOrMore(anyCharacter), b]))]),
+  )
+  .define("letters", () => oneOrMore(range("a", "z")))
+  .define("maybeLetters", () => zeroOrMore(range("a", "z")))
+  .define("tail", () => sequence([zeroOrMore(a), b]))
+  .define("twoRuns", () => sequence([oneOrMore(a), oneOrMore(a)]))
+  .define("inner", () => sequence([zeroOrMore(a), zeroOrMore(a), b]))
+  .define("cubic", ({ inner }) => sequence([a, optional(inner)]))
+  .compose();
+
+type Repeat = RuleNames<typeof repeats>;
+type Repetition = "once" | "global" | "sticky";
+
+const repetitionOptions = (repetition: Repetition) => ({
+  global: repetition === "global",
+  sticky: repetition === "sticky",
+});
+
+describe("repeated runs", () => {
+  const sound = initialize({
+    allowedComplexity: "exponential",
+    analysisBudget: 0,
+  });
+  /**
+   * Each rule's degree once, global, and sticky, `1` for linear, with the start
+   * unpinned (a pinned start matches once whatever the flags).
+   */
+  const verdicts: readonly (readonly [
+    Repeat,
+    "end" | false,
+    readonly [number, number, number],
+  ])[] = [
+    ["scan", false, [1, 2, 2]],
+    ["scan", "end", [2, 2, 1]],
+    ["letters", false, [1, 1, 1]],
+    ["letters", "end", [2, 2, 1]],
+    ["maybeLetters", false, [1, 1, 1]],
+    ["maybeLetters", "end", [2, 2, 1]],
+    ["tail", false, [2, 2, 1]],
+    ["tail", "end", [2, 2, 1]],
+    ["twoRuns", false, [1, 1, 1]],
+    ["twoRuns", "end", [3, 3, 2]],
+    ["cubic", false, [2, 3, 3]],
+    ["cubic", "end", [3, 3, 2]],
+  ];
+
+  test.each(verdicts)(
+    "%s, anchored: %p, is %p once, global, and sticky",
+    ({ row: [rule, anchored, expected] }) => {
+      const found = (["once", "global", "sticky"] as const).map(
+        (repetition) => {
+          const verdict = analyze(repeats.rules[rule], {
+            anchored,
+            ...repetitionOptions(repetition),
+          });
+          return verdict.complexity === "polynomial"
+            ? verdict.degree
+            : verdict.complexity === "linear"
+              ? 1
+              : Infinity;
+        },
+      );
+      expect(found).toEqual([...expected]);
+    },
+  );
+
+  test.each(verdicts)(
+    "%s, anchored: %p, costs what the analysis says",
+    ({ row: [rule, anchored] }) => {
+      const run = machine(emit(repeats, rule).node);
+      const ends = anchors(anchored);
+      for (const repetition of ["once", "global", "sticky"] as const) {
+        const options = { anchored, ...repetitionOptions(repetition) };
+        const found = analyze(repeats.rules[rule], options);
+        const witness =
+          found.complexity === "linear"
+            ? sound.analyze(repeats.rules[rule], options)
+            : found;
+        if (witness.complexity === "linear") continue;
+        const measured = Math.round(
+          growth(run, witness.attack, ends, repetition, 64),
+        );
+        /**
+         * The priority-free attack can match quickly, so a linear verdict only
+         * bounds its growth.
+         */
+        if (found.complexity === "linear")
+          expect([repetition, measured <= 1]).toEqual([repetition, true]);
+        else
+          expect([repetition, measured]).toEqual([
+            repetition,
+            found.complexity === "polynomial" ? found.degree : Infinity,
+          ]);
+      }
+    },
+  );
+
+  test("a pinned start matches once, whatever the flags", () => {
+    for (const rule of ["scan", "cubic", "tail"] as const)
+      for (const anchored of [true, "start"] as const) {
+        const once = analyze(repeats.rules[rule], { anchored });
+        for (const options of [
+          { global: true },
+          { sticky: true },
+          { global: true, sticky: true },
+        ])
+          expect(analyze(repeats.rules[rule], { anchored, ...options })).toBe(
+            once,
+          );
+      }
+  });
+
+  test("a global or sticky run is never faster than one match, nor slower than the priority-free bound", () => {
+    const rank = (found: Analysis): number =>
+      found.complexity === "exponential"
+        ? 1_000
+        : found.complexity === "polynomial"
+          ? found.degree
+          : 1;
+    const out: unknown[] = [];
+    for (const source of [shapes, repeats])
+      for (const { name } of source.definitions)
+        for (const anchored of [false, "end"] as const) {
+          const rule = enter(source, name);
+          const once = rank(analyze(rule, { anchored }));
+          const bound = rank(sound.analyze(rule, { anchored }));
+          const global = rank(analyze(rule, { anchored, global: true }));
+          const sticky = rank(analyze(rule, { anchored, sticky: true }));
+          if (!(once <= global && global <= bound && sticky <= bound))
+            out.push({ name, anchored, once, global, sticky, bound });
+        }
+    expect(out).toEqual([]);
+  });
+
+  test("a finding through restarts names the rule the pattern is for", () => {
+    const once = analyze(repeats.rules.cubic, { anchored: false });
+    const global = analyze(repeats.rules.cubic, {
+      anchored: false,
+      global: true,
+    });
+    expect([once, global]).toMatchObject([
+      { rule: "inner" },
+      { rule: "cubic" },
+    ]);
+  });
+
+  test("global attacks slow replace, and sticky ones an exec loop", () => {
+    const options = { anchored: false, global: true } as const;
+    const attack = (rule: Repeat, sticky = false) => {
+      const found = analyze(repeats.rules[rule], { ...options, sticky });
+      if (found.complexity === "linear") throw new Error(`${rule} is linear`);
+      return found.attack;
+    };
+    /**
+     * The whole run as one call, for `slowsAt` to time.
+     */
+    const replacing = (regex: RegExp) => ({
+      test: (input: string) => input.replace(regex, "") !== input,
+    });
+    const looping = (regex: RegExp) => ({
+      test: (input: string) => {
+        regex.lastIndex = 0;
+        while (regex.lastIndex < input.length && regex.exec(input) !== null);
+        return true;
+      },
+    });
+    const scan = toRegExp(repeats.rules.scan, options);
+    expect(scan.flags).toBe("gv");
+    expect(
+      slowsAt(replacing(scan), attack("scan"), (n) => n * 2, 1 << 20),
+    ).toBeDefined();
+    expect(
+      slowsAt(
+        toRegExp(repeats.rules.scan, { anchored: false }),
+        attack("scan"),
+        (n) => n * 2,
+        1 << 20,
+      ),
+    ).toBeUndefined();
+    const cubic = toRegExp(repeats.rules.cubic, {
+      anchored: false,
+      sticky: true,
+    });
+    expect(cubic.flags).toBe("vy");
+    expect(
+      slowsAt(looping(cubic), attack("cubic", true), (n) => n * 2, 1 << 16),
+    ).toBeDefined();
+    expect(
+      slowsAt(
+        replacing(toRegExp(repeats.rules.letters, options)),
+        attack("scan"),
+        (n) => n * 2,
+        1 << 20,
+      ),
+    ).toBeUndefined();
+  });
+
+  test("the default check refuses what is only slow repeated", () => {
+    const strict = initialize();
+    expect(strict.toPattern(repeats.rules.scan, { anchored: false })).toBe(
+      "a(?:[^]*b)?",
+    );
+    for (const options of [{ global: true }, { sticky: true }]) {
+      const error = attest.throws(AsterError.VulnerablePatternError, () =>
+        strict.toRegExp(repeats.rules.scan, { anchored: false, ...options }),
+      );
+      expect(error.rule).toBe("scan");
+    }
+  });
+
+  test.each([
+    ["global", "yes"],
+    ["global", 1],
+    ["sticky", null],
+    ["sticky", "true"],
+  ] as const)("%s: %p throws", ({ row: [option, value] }) => {
+    const options = { [option]: value } as unknown as PatternOptions;
+    for (const call of [
+      () => toPattern(repeats.rules.scan, options),
+      () => toRegExp(repeats.rules.scan, options),
+      () => initialize().toRegExpArguments(repeats.rules.scan, options),
+      () => analyze(repeats.rules.scan, options),
+    ]) {
+      const error = attest.throws(AsterError.InvalidOptionError, call);
+      expect(error.name).toBe("@ghostry/aster:InvalidOptionError");
+      expect([error.option, error.value]).toEqual([option, value]);
+      expect(error.message).toBe(
+        `toPattern(), toRegExp(), toRegExpArguments(), and analyze() `
+          + `do not accept ${JSON.stringify(value)} for "${option}".`,
+      );
+    }
+  });
+});
+
 describe("caching", () => {
   test("a composed grammar's analysis is computed once", () => {
     const instance = initialize();
@@ -668,6 +917,27 @@ describe("caching", () => {
       });
     expect(verdicts()).toEqual([2, "linear", 3, "linear"]);
     expect(verdicts()).toEqual([2, "linear", 3, "linear"]);
+  });
+
+  test("each repetition is cached apart", () => {
+    const instance = initialize({ allowedComplexity: "exponential" });
+    const verdicts = () =>
+      [{}, { global: true }, { sticky: true }].map((options) => {
+        const found = instance.analyze(repeats.rules.cubic, {
+          anchored: false,
+          ...options,
+        });
+        return found.complexity === "polynomial"
+          ? found.degree
+          : found.complexity;
+      });
+    expect(verdicts()).toEqual([2, 3, 3]);
+    expect(verdicts()).toEqual([2, 3, 3]);
+    expect(
+      instance.analyze(repeats.rules.cubic, { anchored: false, global: true }),
+    ).toBe(
+      instance.analyze(repeats.rules.cubic, { anchored: false, global: true }),
+    );
   });
 
   test("a rule whose name starts with an anchor has its own entry", () => {

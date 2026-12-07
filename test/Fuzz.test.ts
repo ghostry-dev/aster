@@ -1,8 +1,13 @@
-import { AsterError, initialize, type GrammarData } from "@ghostry/aster";
+import {
+  AsterError,
+  initialize,
+  type Analysis,
+  type GrammarData,
+} from "@ghostry/aster";
 import { compile, type Program } from "#internal/NFA";
 import { checkSync } from "recheck";
 import { expect, test } from "./index.ts";
-import type { Anchors } from "#internal/Emit";
+import { anchors, emit, type Anchors } from "#internal/Emit";
 import { ANCHORINGS, furthest } from "./fixtures/backtrack.ts";
 import { enter } from "./fixtures/entry.ts";
 import {
@@ -17,6 +22,7 @@ import {
 } from "./fixtures/fuzz.ts";
 import { nearMisses, strings } from "./fixtures/inputs.ts";
 import { Random } from "./fixtures/random.ts";
+import { growth, machine as machineOf } from "./fixtures/runs.ts";
 
 const { analyze, toPattern, toRegExp, toParser } = initialize({
   allowedComplexity: "exponential",
@@ -329,6 +335,103 @@ test(
     }
     expect(different).toEqual([]);
     expect(decided).toBeGreaterThan(0);
+  },
+  Math.max(60_000, RUNS * 300),
+);
+
+/**
+ * A repeated run, global or sticky, is checked against `cost` in
+ * `fixtures/runs.ts`, a backtracking matcher that shares nothing with the
+ * analysis but the emitted structure, since recheck only models one match. On a
+ * finding's attack the cost grows superlinearly, and no faster than the degree
+ * found: an attack pumps the first link of a chain, so it shows a degree of at
+ * least 2, not all of it. Where the analysis says linear, the cost grows
+ * linearly on the priority-free analysis's attack. Every verdict also sits
+ * between one match's and the priority-free bound. Degrees past 3 and
+ * exponential findings get only the bounds, since measuring them would take too
+ * long.
+ */
+test(
+  `repeated runs cost what the analysis says on ${Math.ceil(RUNS / 3)} random grammars`,
+  () => {
+    const sound = initialize({
+      allowedComplexity: "exponential",
+      analysisBudget: 0,
+    });
+    const rank = (found: Analysis): number =>
+      found.complexity === "exponential"
+        ? 1_000
+        : found.complexity === "polynomial"
+          ? found.degree
+          : 1;
+    const different: unknown[] = [];
+    let measured = 0;
+    for (
+      let run = 0;
+      run < Math.ceil(RUNS / 3) && different.length < 5;
+      run += 1
+    ) {
+      const seed = SEED + run;
+      const { grammar } = draw(new Random(seed));
+      for (const { name: rule } of grammar.definitions) {
+        const entered = enter(grammar, rule);
+        const machine = machineOf(emit(grammar, rule).node);
+        for (const anchored of [false, "end"] as const) {
+          const ends = anchors(anchored);
+          const once = analyze(entered, { anchored });
+          const bound = sound.analyze(entered, { anchored });
+          for (const repetition of ["global", "sticky"] as const) {
+            const found = analyze(entered, { anchored, [repetition]: true });
+            const report = (problem: string, extra: object = {}) =>
+              different.push({
+                seed,
+                rule,
+                anchored,
+                repetition,
+                problem,
+                pattern: toPattern(entered, { anchored }),
+                found,
+                ...extra,
+              });
+            if (
+              rank(found) > rank(bound)
+              || (repetition === "global" && rank(found) < rank(once))
+            ) {
+              report("outside its bounds", { once, bound });
+              continue;
+            }
+            if (found.complexity !== "linear" && !found.exact) continue;
+            const witness = found.complexity === "linear" ? bound : found;
+            if (witness.complexity !== "polynomial" || witness.degree > 3)
+              continue;
+            /**
+             * An attack written as a string can fuse a lone high surrogate with
+             * a low one after it into one code point, which is not the input
+             * the analysis meant, so an attack with any surrogate, paired or
+             * not, is not measured.
+             */
+            const { prefix, pump, suffix } = witness.attack;
+            if (/[\uD800-\uDFFF]/.test(prefix + pump + suffix)) continue;
+            let slope: number;
+            try {
+              slope = growth(machine, witness.attack, ends, repetition, 16);
+            } catch {
+              continue;
+            }
+            measured += 1;
+            if (found.complexity === "linear") {
+              if (slope > 1.6) report("linear, but grows", { slope, witness });
+            } else if (
+              found.complexity === "polynomial"
+              && (slope < 1.4 || slope > found.degree + 0.6)
+            )
+              report("grows at another degree", { slope });
+          }
+        }
+      }
+    }
+    expect(different).toEqual([]);
+    expect(measured).toBeGreaterThan(0);
   },
   Math.max(60_000, RUNS * 300),
 );

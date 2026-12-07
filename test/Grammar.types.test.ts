@@ -49,6 +49,16 @@ const entered = grammar()
   .compose("pair", ({ digit }) => sequence([digit, digit]));
 const parsePair = toParser(entered);
 const pairArguments = toRegExpArguments(entered);
+const globalArguments = toRegExpArguments(entered, {
+  anchored: false,
+  global: true,
+});
+const tokenArguments = toRegExpArguments(entered, {
+  global: true,
+  sticky: true,
+});
+const sticky = Math.random() < 2;
+const eitherArguments = toRegExpArguments(entered, { sticky });
 
 const counted = grammar()
   .define("digit", () => range("0", "9"))
@@ -181,6 +191,10 @@ export type Assertions = [
   >,
   /** toRegExpArguments → what to spread into the RegExp constructor. */
   Expect<Equals<typeof pairArguments, readonly [string, "v"]>>,
+  /** the flags follow `global` and `sticky`, every case a `boolean` allows. */
+  Expect<Equals<typeof globalArguments, readonly [string, "gv"]>>,
+  Expect<Equals<typeof tokenArguments, readonly [string, "gvy"]>>,
+  Expect<Equals<typeof eitherArguments, readonly [string, "v" | "vy"]>>,
   Expect<
     Equals<ReturnType<typeof parsePair>, ParseResult<AstOf<typeof entered>>>
   >,

@@ -86,13 +86,20 @@ interface Fragment {
 class Automaton {
   readonly #closures = new Map<number, ReadonlyMap<number, number>>();
   readonly #scopes = new Map<number, ReadonlyMap<number, Rules | null>>();
+  readonly #restarts = new Map<number, Map<number, Rules | null>>();
+  readonly #regions = new Map<number, ReadonlyMap<number, number>>();
   readonly #ordered = new Map<number, readonly number[]>();
   #accept: number | undefined;
   #reverse: readonly (readonly number[])[] | undefined;
 
+  /**
+   * `advance` is the `char` state that skips one code point before the next
+   * attempt, or `-1` where every attempt starts at offset 0.
+   */
   constructor(
     readonly states: readonly State[],
     readonly start: number,
+    readonly advance: number,
   ) {}
 
   /**
@@ -189,7 +196,36 @@ class Automaton {
    */
   scope(from: number, to: number): Rules | null {
     this.successors(from);
-    return this.#scopes.get(from)?.get(to) ?? this.rules(from);
+    const scope = this.#scopes.get(from)?.get(to);
+    const restart = this.#restarts.get(from)?.get(to);
+    if (restart === undefined) return scope ?? this.rules(from);
+    return scope === undefined ? restart : ancestor(scope, restart);
+  }
+
+  /**
+   * Record a step from `from` that ends a match and starts the next attempt at
+   * `to`. The path leaves the whole pattern and enters it again, so it is in
+   * the outermost rule, the one the pattern is for.
+   */
+  restart(from: number, to: number): void {
+    let outermost = this.rules(from);
+    while (outermost?.parent) outermost = outermost.parent;
+    const known = this.#restarts.get(from);
+    if (known === undefined)
+      this.#restarts.set(from, new Map([[to, outermost]]));
+    else if (!known.has(to)) known.set(to, outermost);
+  }
+
+  /**
+   * The `char` states reachable from any state by ε-moves, with their ε-path
+   * counts, as `successors` gives them after a `char` state.
+   */
+  region(from: number): ReadonlyMap<number, number> {
+    const known = this.#regions.get(from);
+    if (known !== undefined) return known;
+    const { counts } = this.#closure(from);
+    this.#regions.set(from, counts);
+    return counts;
   }
 
   successors(at: number): ReadonlyMap<number, number> {
@@ -271,6 +307,16 @@ class Automaton {
 }
 
 /**
+ * How many matches a run looks for. `"once"` stops at the first, as `test` and
+ * `exec` do. `"global"` searches again from where each match ends, as
+ * `replace`, `replaceAll`, `matchAll`, and `split` do with the `g` flag, and
+ * `"sticky"` tries again exactly there, as a tokenizer calling `exec` with the
+ * `y` flag in a loop does. Either way, an empty match moves on one code point
+ * first, as JS does, so the run always advances.
+ */
+export type Repetition = "once" | "global" | "sticky";
+
+/**
  * Analyze the pattern a fragment's structure describes. `root` is the name of
  * the rule the pattern is for, which a finding names when no inner rule
  * encloses it. A pattern not anchored at the start is searched for at every
@@ -283,18 +329,44 @@ class Automaton {
  * finding is refined by the exact search, which can lower its severity but
  * never raise it, within `budget` steps. Past the budget the sound finding
  * stands, marked inexact.
+ *
+ * A repeated run ends each attempt where a match succeeds and starts the next,
+ * so its work is the sum of its attempts, which start at distinct offsets. The
+ * sound search bounds it all the same: a search that fails explores every path
+ * of an attempt at every offset, which is at least what any repeated run does.
+ * A sticky run is bounded that way too, so its sound search runs on the search
+ * automaton, and only its exact search on attempts pinned where the last match
+ * ended.
  */
 export function analyze(
   regex: Regex,
   root: string,
   anchors: Anchors,
   budget: number,
+  repetition: Repetition = "once",
 ): Analysis {
-  const automaton = new Automaton(...thompson(regex, anchors.start));
-  const sound = soundly(automaton, root);
+  /**
+   * With the start pinned, every attempt after the first fails at `^`, so a
+   * repeated run costs what one match does.
+   */
+  const repeated = anchors.start ? "once" : repetition;
+  const search = new Automaton(
+    ...thompson(regex, anchors.start ? "pinned" : "search"),
+  );
+  const sound = soundly(search, root);
   if (sound.complexity === "linear" || budget <= 0) return sound;
+  const automaton =
+    repeated === "sticky"
+      ? new Automaton(...thompson(regex, "sticky"))
+      : search;
   try {
-    return exactly(automaton, root, anchors.end, new Budget(budget));
+    return exactly(
+      automaton,
+      root,
+      anchors.end,
+      repeated !== "once",
+      new Budget(budget),
+    );
   } catch (error) {
     if (error instanceof OverBudget) return sound;
     throw error;
@@ -359,11 +431,21 @@ function soundly(automaton: Automaton, root: string): Analysis {
  *
  * Every copy in a product search shares one look-ahead, since all copies read
  * one input.
+ *
+ * In a repeated run, a success ends the attempt and the run goes on: a match
+ * that consumed input restarts at the automaton's start, where the next attempt
+ * begins, and an empty one at `advance`, which skips a code point first. The
+ * restart is a step like any other, so a run that passes over the same input
+ * match after match, while each attempt explores a loop on it, makes a
+ * polynomial link through it: `a(?:[^]*b)?` is linear as a search and quadratic
+ * as a global one. Attempts never backtrack into one another, so a restart is
+ * the one path the run takes there, and it adds no exponential ambiguity.
  */
 function exactly(
   automaton: Automaton,
   root: string,
   anchoredEnd: boolean,
+  repeated: boolean,
   budget: Budget,
 ): Analysis {
   const lookahead = new Lookahead(automaton, anchoredEnd, budget);
@@ -383,37 +465,79 @@ function exactly(
   const tried = (
     targets: readonly number[],
     look: number,
-  ): { readonly targets: number[]; readonly succeeds: boolean } => {
+  ): {
+    readonly targets: number[];
+    readonly succeeds: boolean;
+    readonly matched: boolean;
+  } => {
     const out: number[] = [];
     for (const target of targets) {
       const succeeds = lookahead.succeeds(look, target);
       if (target === accept) {
-        if (succeeds) return { targets: out, succeeds };
+        if (succeeds) return { targets: out, succeeds, matched: true };
         continue;
       }
       out.push(target);
-      if (succeeds) return { targets: out, succeeds };
+      if (succeeds) return { targets: out, succeeds, matched: false };
     }
-    return { targets: out, succeeds: false };
+    return { targets: out, succeeds: false, matched: false };
   };
 
   /**
-   * The steps out of `state` into look-ahead `after`, with how many ε-paths the
-   * engine takes to each: every one from a failing state, the first from one
-   * that succeeds.
+   * The states the engine steps to from an ε-region whose closure is `region`,
+   * when the input from there has look-ahead `look`, with how many ε-paths it
+   * takes to each: every one from a failing region, which `all` gives, and the
+   * first from one that succeeds. `empty` says the region is where an attempt
+   * begins, so a match it reaches has consumed nothing. In a repeated run, a
+   * match goes on into the next attempt.
+   */
+  const restart = automaton.ordered(automaton.start);
+  const taken = (
+    region: readonly number[],
+    look: number,
+    empty: boolean,
+    all: () => ReadonlyMap<number, number>,
+    from: number | undefined,
+  ): ReadonlyMap<number, number> => {
+    let found = tried(region, look);
+    if (!found.succeeds) return all();
+    const out = new Map(found.targets.map((target) => [target, 1]));
+    for (let starting = empty; repeated && found.matched; starting = true) {
+      if (starting) {
+        if (automaton.advance >= 0) {
+          out.set(automaton.advance, 1);
+          if (from !== undefined) automaton.restart(from, automaton.advance);
+        }
+        break;
+      }
+      found = tried(restart, look);
+      const again = found.succeeds
+        ? new Map(found.targets.map((target) => [target, 1]))
+        : automaton.region(automaton.start);
+      for (const [target, count] of again) {
+        out.set(target, Math.min(2, (out.get(target) ?? 0) + count));
+        if (from !== undefined) automaton.restart(from, target);
+      }
+      if (!found.succeeds) break;
+    }
+    return out;
+  };
+
+  /**
+   * The steps out of `state` into look-ahead `after`.
    */
   const steps = new Map<number, ReadonlyMap<number, number>>();
   const next = (state: number, after: number): ReadonlyMap<number, number> => {
     const key = node(state, after);
     const known = steps.get(key);
     if (known !== undefined) return known;
-    const { targets, succeeds } = tried(
+    const out = taken(
       automaton.ordered(automaton.edges(state)[0] ?? state),
       after,
+      state === automaton.advance,
+      () => automaton.successors(state),
+      state,
     );
-    const out = succeeds
-      ? new Map(targets.map((target) => [target, 1]))
-      : automaton.successors(state);
     steps.set(key, out);
     return out;
   };
@@ -428,9 +552,18 @@ function exactly(
   >();
   const edges = new Map<number, number[]>();
   const queue: number[] = [];
-  const entry = automaton.ordered(automaton.start);
   for (let look = 0; look < looks; look += 1)
-    for (const target of tried(entry, look).targets) {
+    for (const target of taken(
+      restart,
+      look,
+      true,
+      /**
+       * Only the targets matter here, in the order the engine tries them, so
+       * the shortest prefix found is the same however the run repeats.
+       */
+      () => new Map(restart.filter((at) => at !== accept).map((at) => [at, 1])),
+      undefined,
+    ).keys()) {
       const at = node(target, look);
       if (parent.has(at)) continue;
       budget.spend();
@@ -803,16 +936,20 @@ function printable(point: number): boolean {
 
 /**
  * Compile a regex tree to a Thompson ε-NFA, walking the tree post-order with an
- * explicit stack. Shared nodes are visited once per occurrence, so each
- * occurrence gets its own states, as each occurrence in the pattern text is
- * matched separately. A counted repetition is expanded into its required copies
- * and then nested optional copies, `x{1,3}` as `x(?:x(?:x)?)?`: that is how a
- * counter behaves, where `xx?x?` would add ambiguity the engine does not have.
+ * explicit stack, driven by `driver`: from offset 0 alone, as a search that
+ * tries every offset, or as a sticky run, which tries again where a match ends.
+ * It returns the states, the start, and the `advance` state that skips a code
+ * point, `-1` for `"pinned"`. Shared nodes are visited once per occurrence, so
+ * each occurrence gets its own states, as each occurrence in the pattern text
+ * is matched separately. A counted repetition is expanded into its required
+ * copies and then nested optional copies, `x{1,3}` as `x(?:x(?:x)?)?`: that is
+ * how a counter behaves, where `xx?x?` would add ambiguity the engine does not
+ * have.
  */
 function thompson(
   root: Regex,
-  anchoredStart: boolean,
-): [readonly State[], number] {
+  driver: "pinned" | "search" | "sticky",
+): [readonly State[], number, number] {
   const states: State[] = [];
   const push = (state: State): number => {
     states.push(state);
@@ -968,20 +1105,25 @@ function thompson(
 
   const accept = push({ op: "accept" });
   patch(result.hole, accept);
-  if (anchoredStart) return [states, result.start];
+  if (driver === "pinned") return [states, result.start, -1];
 
   /**
-   * The search loop a match not anchored at the start runs: try here, else
-   * consume any code point and try again.
+   * A search tries here, else consumes any code point and tries again. A sticky
+   * run only ever skips a code point after an empty match, which the exact
+   * search steps to itself, so nothing reaches `advance` by an ε-move.
    */
   const advance = push({ op: "char", set: ANY, rules: null, next: -1 });
+  if (driver === "sticky") {
+    patch(advance, result.start);
+    return [states, result.start, advance];
+  }
   const start = push({
     op: "split",
     targets: [result.start, advance],
     rules: null,
   });
   patch(advance, start);
-  return [states, start];
+  return [states, start, advance];
 }
 
 /**

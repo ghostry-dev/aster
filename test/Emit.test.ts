@@ -207,6 +207,43 @@ describe("pattern shape", () => {
     },
   );
 
+  test.each([
+    [{}, "v"],
+    [{ global: true }, "gv"],
+    [{ sticky: true }, "vy"],
+    [{ global: true, sticky: true }, "gvy"],
+    [{ global: false, sticky: false }, "v"],
+  ] as const)(
+    "%p adds its flags to v and leaves the pattern alone",
+    ({ row: [options, flags] }) => {
+      const pattern = toPattern(shapes.rules.dotted, { anchored: false });
+      const searching: PatternOptions = { anchored: false, ...options };
+      expect(toRegExpArguments(shapes.rules.dotted, searching)).toEqual([
+        pattern,
+        flags,
+      ]);
+      const regex = toRegExp(shapes.rules.dotted, searching);
+      expect([regex.source, regex.flags]).toEqual([pattern, flags]);
+    },
+  );
+
+  test("a global regex finds every match", () => {
+    const regex = toRegExp(shapes.rules.dotted, {
+      anchored: false,
+      global: true,
+    });
+    expect("cat.1 dog.2 cow.3".match(regex)).toEqual(["cat.1", "dog.2"]);
+    expect("cat.1|dog.2".split(regex)).toEqual(["", "|", ""]);
+    const sticky = toRegExp(shapes.rules.dotted, {
+      anchored: false,
+      sticky: true,
+    });
+    sticky.lastIndex = 6;
+    expect(sticky.exec("cat.1 dog.2")?.[0]).toBe("dog.2");
+    sticky.lastIndex = 5;
+    expect(sticky.exec("cat.1 dog.2")).toBeNull();
+  });
+
   /**
    * A build-time macro inlines its return value by serializing it, so the
    * arguments must be plain data. A `RegExp` is not: Bun inlines one as its

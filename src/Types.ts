@@ -477,6 +477,17 @@ export type ParseResult<$Node> = ParseSuccess<$Node> | ParseFailure;
 export type Parser<$Node> = (input: string) => ParseResult<$Node>;
 
 /**
+ * The flags `toRegExpArguments` returns for `$Options`: `"v"`, with `g` when
+ * `global` may be `true` and `y` when `sticky` may be, so options known only as
+ * `boolean` give every combination they allow.
+ */
+export type Flags<$Options extends PatternOptions> =
+  `${Flag<$Options["global"], "g">}v${Flag<$Options["sticky"], "y">}`;
+
+/** `$Flag` where `$Value` is `true`, distributed over a union of values. */
+type Flag<$Value, $Flag extends string> = $Value extends true ? $Flag : "";
+
+/**
  * Options for `toPattern`, `toRegExp`, `toRegExpArguments`, and `analyze`.
  */
 export interface PatternOptions {
@@ -494,6 +505,27 @@ export interface PatternOptions {
    * `"end"`, on a long run of letters followed by anything else.
    */
   readonly anchored?: boolean | "start" | "end";
+
+  /**
+   * Whether the regex finds every match, with the `g` flag, as `replace`,
+   * `replaceAll`, `matchAll`, and `split` need. `toRegExp` adds the flag, and
+   * the safety check covers the whole run, not one match: after each match the
+   * engine searches again from where it ended, so a search that is fast once
+   * can be slow repeated. `a(?:[^]*b)?` finds its first match at once, but on a
+   * long run of `a`s every match scans to the end, which is quadratic.
+   *
+   * Only a pattern not pinned at the start can match more than once, so with
+   * `anchored` `true` or `"start"` the check is the same as without the flag.
+   */
+  readonly global?: boolean;
+
+  /**
+   * Whether the regex matches only where `lastIndex` points, with the `y` flag,
+   * as a tokenizer that calls `exec` in a loop does. `toRegExp` adds the flag,
+   * and the safety check covers that loop: each match starts where the last one
+   * ended, so it is checked as a run of matches, as `global` is.
+   */
+  readonly sticky?: boolean;
 }
 
 /**
@@ -622,7 +654,8 @@ export interface Initialized {
   ): string;
 
   /**
-   * `toPattern`, compiled with the `v` flag.
+   * `toPattern`, compiled with the `v` flag, plus `g` for `global` and `y` for
+   * `sticky`.
    */
   toRegExp<$Grammar extends GrammarData>(
     grammar: $Grammar & HasEntry<$Grammar>,
@@ -636,12 +669,17 @@ export interface Initialized {
    * which is what a build-time macro can inline: computed at build time, it
    * leaves the bundle a `RegExp` constructed from two strings, with the safety
    * check already passed and no aster code. A macro cannot return the `RegExp`
-   * itself, since Bun inlines one as its string. Throws as `toPattern` does.
+   * itself, since Bun inlines one as its string. The flags are `v`, with `g`
+   * for `global` and `y` for `sticky`, in the order `RegExp` writes them.
+   * Throws as `toPattern` does.
    */
-  toRegExpArguments<$Grammar extends GrammarData>(
+  toRegExpArguments<
+    $Grammar extends GrammarData,
+    const $Options extends PatternOptions = {},
+  >(
     grammar: $Grammar & HasEntry<$Grammar>,
-    options?: PatternOptions,
-  ): readonly [pattern: string, flags: "v"];
+    options?: $Options,
+  ): readonly [pattern: string, flags: Flags<$Options>];
 
   /**
    * A parser for the entry rule. It accepts exactly the strings `toRegExp`

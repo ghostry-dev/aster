@@ -55,6 +55,10 @@ export {
  * grammar. The analysis is exact, accounting for the engine stopping at its
  * first match, within `analysisBudget` steps.
  *
+ * `global` and `sticky` add the `g` and `y` flags, and the analysis then covers
+ * every match a `replace`, `matchAll`, `split`, or sticky `exec` loop finds,
+ * not just the first.
+ *
  * Patterns are pinned to both ends of the input unless `anchored` is `"start"`,
  * `"end"`, or `false`, written for the `v` flag and valid with the same meaning
  * under `u` (so they serve as a JSON Schema `pattern`), and capture-free. A

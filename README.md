@@ -125,6 +125,8 @@ analyze(words);
 // { complexity: "exponential", rule: "text", attack: { prefix: "a", pump: "aa", suffix: "!" }, exact: true }
 ```
 
+The check covers how the regex will run. With `global: true` or `sticky: true`, `toRegExp` adds the `g` or `y` flag, and the analysis covers every match `replace`, `matchAll`, `split`, or a tokenizer's `exec` loop looks for, not just the first: `a(?:[^]*b)?` finds one match at once, but finding them all is quadratic.
+
 The parser runs in linear time for every grammar, so it is the safe way to read untrusted input whatever the analysis says. See [Safe by default](https://docs.ghostry.dev/aster/guides/safety).
 
 ## Ready for JSON Schema

@@ -1,4 +1,4 @@
-import { analyze } from "./Analyze.ts";
+import { analyze, type Repetition } from "./Analyze.ts";
 import { anchor, anchors, emit, type Anchors, type Fragment } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
 import { toParser } from "./Parse.ts";
@@ -6,10 +6,12 @@ import type {
   Analysis,
   AstOf,
   Config,
+  Flags,
   GrammarData,
   Initialized,
   Parser,
   ParserOptions,
+  PatternOptions,
   RuleDefinition,
 } from "./Types.ts";
 
@@ -20,11 +22,15 @@ import type {
 const DEFAULT_BUDGET = 1_000_000;
 
 /**
- * The flags every pattern is compiled with. Patterns are written for `v` and
- * mean the same under `u`; `toRegExpArguments` is the one place that names
- * them, so `toRegExp` cannot drift from what a build-time macro inlines.
+ * The flags a pattern is compiled with: `v`, with `g` for a global regex and
+ * `y` for a sticky one, in the order `RegExp.prototype.flags` writes them, as
+ * the `Flags` type spells them out. Patterns are written for `v` and mean the
+ * same under `u`. `toRegExpArguments` is the one caller, so `toRegExp` cannot
+ * drift from what a build-time macro inlines.
  */
-const FLAGS = "v";
+function flagsOf({ global, sticky }: PatternOptions): string {
+  return `${global ? "g" : ""}v${sticky ? "y" : ""}`;
+}
 
 /**
  * How severe each complexity is. A pattern is rejected when it is more severe
@@ -70,17 +76,21 @@ export function initialize(config: Config = {}): Initialized {
     rule: string,
     fragment: Fragment,
     ends: Anchors,
+    repetition: Repetition,
   ): Analysis => {
     const { definitions } = grammar;
     const frozen = Object.isFrozen(definitions);
     /**
-     * The ends take a fixed two characters before the name, so no rule's key
-     * can be another's: a rule named `^x` is not `x` anchored.
+     * The ends and the repetition take a fixed three characters before the
+     * name, so no rule's key can be another's: a rule named `^x` is not `x`
+     * anchored. A run pinned at the start matches at most once, so it shares
+     * the key of one that is not repeated.
      */
-    const key = `${ends.start ? "^" : "-"}${ends.end ? "$" : "-"}${rule}`;
+    const repeated = ends.start ? "once" : repetition;
+    const key = `${ends.start ? "^" : "-"}${ends.end ? "$" : "-"}${repeated[0]}${rule}`;
     const known = frozen ? cache.get(definitions)?.get(key) : undefined;
     if (known !== undefined) return known;
-    const found = analyze(fragment.node, rule, ends, budget);
+    const found = analyze(fragment.node, rule, ends, budget, repeated);
     if (frozen) {
       const entries = cache.get(definitions) ?? new Map<string, Analysis>();
       cache.set(definitions, entries.set(key, found));
@@ -91,10 +101,11 @@ export function initialize(config: Config = {}): Initialized {
   const instance: Initialized = {
     toPattern(grammar: GrammarData, options = {}) {
       const ends = anchors(options.anchored);
+      const repetition = repetitionOf(options);
       const rule = entryOf(grammar);
       const fragment = emit(grammar, rule);
       if (limit < SEVERITY.exponential) {
-        const found = analysisOf(grammar, rule, fragment, ends);
+        const found = analysisOf(grammar, rule, fragment, ends, repetition);
         if (found.complexity !== "linear" && SEVERITY[found.complexity] > limit)
           throw new AsterError.VulnerablePatternError(rule, found);
       }
@@ -103,11 +114,19 @@ export function initialize(config: Config = {}): Initialized {
     toRegExp(grammar: GrammarData, options) {
       return new RegExp(...instance.toRegExpArguments(grammar, options));
     },
-    toRegExpArguments(grammar: GrammarData, options) {
+    toRegExpArguments<$Options extends PatternOptions>(
+      grammar: GrammarData,
+      options?: $Options,
+    ) {
+      const pattern = instance.toPattern(grammar, options);
+      /**
+       * `toPattern` has already rejected anything but a boolean, so the flags
+       * are the ones `Flags` computes from the options' type.
+       */
       return Object.freeze([
-        instance.toPattern(grammar, options),
-        FLAGS,
-      ] as const);
+        pattern,
+        flagsOf(options ?? {}),
+      ] as const) as readonly [string, Flags<$Options>];
     },
     toParser<$Grammar extends GrammarData>(
       grammar: $Grammar,
@@ -120,8 +139,9 @@ export function initialize(config: Config = {}): Initialized {
     },
     analyze(grammar: GrammarData, options = {}) {
       const ends = anchors(options.anchored);
+      const repetition = repetitionOf(options);
       const rule = entryOf(grammar);
-      return analysisOf(grammar, rule, emit(grammar, rule), ends);
+      return analysisOf(grammar, rule, emit(grammar, rule), ends, repetition);
     },
   };
   return instance;
@@ -136,4 +156,20 @@ function entryOf(grammar: GrammarData): string {
   const { entry } = grammar;
   if (entry === undefined) throw new AsterError.NoEntryRuleError();
   return entry;
+}
+
+/**
+ * How many matches a regex with these options looks for, which is what its
+ * safety check covers. A sticky regex is checked as a run of matches whether or
+ * not it is global, since a tokenizer loops over `exec` on it. A value that is
+ * not a boolean throws, so a misspelled `"true"` cannot leave the check
+ * covering one match.
+ */
+function repetitionOf(options: PatternOptions): Repetition {
+  const { global = false, sticky = false } = options;
+  if (typeof global !== "boolean")
+    throw new AsterError.InvalidOptionError("global", global);
+  if (typeof sticky !== "boolean")
+    throw new AsterError.InvalidOptionError("sticky", sticky);
+  return sticky ? "sticky" : global ? "global" : "once";
 }

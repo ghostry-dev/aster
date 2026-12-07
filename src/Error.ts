@@ -360,7 +360,10 @@ export namespace AsterError {
    * Thrown by `toPattern`, `toRegExp`, `toRegExpArguments`, `toParser`, and
    * `analyze` when an option has a value they do not accept. A misspelled
    * `anchored` is an error rather than a fallback, so it cannot silently pin a
-   * pattern to ends the caller did not ask for.
+   * pattern to ends the caller did not ask for, and a `global` or `sticky` that
+   * is not a boolean cannot leave the safety check covering one match. The
+   * message names the functions that take the option: `toParser` takes only
+   * `anchored`.
    */
   export class InvalidOptionError extends AsterError {
     constructor(
@@ -375,10 +378,11 @@ export namespace AsterError {
     ) {
       super();
       this.name = "@ghostry/aster:InvalidOptionError";
-      this.message =
-        `toPattern(), toRegExp(), toRegExpArguments(), toParser(), `
-        + `and analyze() do not accept `
-        + `${show(value)} for "${option}".`;
+      const takers =
+        option === "anchored"
+          ? "toPattern(), toRegExp(), toRegExpArguments(), toParser(), and analyze()"
+          : "toPattern(), toRegExp(), toRegExpArguments(), and analyze()";
+      this.message = `${takers} do not accept ${show(value)} for "${option}".`;
     }
   }
 
