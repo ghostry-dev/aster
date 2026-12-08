@@ -17,6 +17,12 @@
  * `.compose(name, build)` defines the grammar's entry rule, which the functions
  * `initialize` returns read; `.compose()` finishes a grammar without one. Every
  * rule is also reachable as a grammar entered there, `grammar.rules.name`.
+ *
+ * `.include(prefix, grammar)` adds another grammar's rules, such as a format
+ * from `@ghostry/aster/formats`, named under a prefix: its entry rule takes the
+ * prefix as its name, and each other rule `name` becomes `prefix.name`. `.` is
+ * reserved for those names, so no rule written by hand, and no other include,
+ * can collide with them.
  */
 export { grammar } from "./Grammar.ts";
 
@@ -79,10 +85,12 @@ export { initialize } from "./Initialize.ts";
  * `AsterError` is the base, and `instanceof AsterError` catches everything the
  * library throws. Each subclass's `name` is `"@ghostry/aster:<Class>"`.
  * `.define()` and `.compose(name, build)` throw `DuplicateRuleError`,
- * `UnknownReferenceError`, `InvalidRangeError`, `InvalidRepetitionError`,
- * `InvalidExclusionError`, `NoAlternativesError`, `NullableQuantifierError`,
- * and `InvalidExpressionError`, each naming the rule. `initialize` throws
- * `InvalidConfigError` for an option it does not accept.
+ * `InvalidRuleNameError`, `UnknownReferenceError`, `InvalidRangeError`,
+ * `InvalidRepetitionError`, `InvalidExclusionError`, `NoAlternativesError`,
+ * `NullableQuantifierError`, and `InvalidExpressionError`, each naming the
+ * rule. `.include()` throws the same, naming the rule as it is renamed, and
+ * `UnknownRuleError` for a grammar whose entry names no rule. `initialize`
+ * throws `InvalidConfigError` for an option it does not accept.
  * `toPattern`/`toRegExp`/`toRegExpArguments` throw `VulnerablePatternError` for
  * a pattern slower than `allowedComplexity`, and they, `toParser`, and
  * `analyze` throw `InvalidOptionError` for an `anchored` they do not accept.

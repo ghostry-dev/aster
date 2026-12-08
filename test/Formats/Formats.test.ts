@@ -1,14 +1,18 @@
 import {
+  grammar,
   initialize,
+  literal,
+  sequence,
   type Analysis,
   type GrammarData,
   type PatternOptions,
 } from "@ghostry/aster";
 import * as formats from "@ghostry/aster/formats";
 import { subexpressions, type Expr } from "@ghostry/aster/unstable-ir";
+import { disagreements, named, table } from "../fixtures/formats.ts";
 import { attest, describe, expect, test } from "../index.ts";
 
-const { toPattern, toRegExp } = initialize();
+const { toPattern, toRegExp, toParser } = initialize();
 const { analyze } = initialize({ allowedComplexity: "exponential" });
 
 type Name = keyof typeof formats;
@@ -148,4 +152,94 @@ describe("every export", () => {
     },
     10_000,
   );
+});
+
+describe("including formats", () => {
+  const line = grammar()
+    .include("ip", formats.ipv4)
+    .include("id", formats.uuid)
+    .compose("line", ({ ip, id }) => sequence([ip, literal(" "), id]));
+  const address = "192.0.2.1";
+  const id = "123e4567-e89b-12d3-a456-426614174000";
+  const sample = `${address} ${id}`;
+  const parse = toParser(line);
+
+  test("a grammar of two formats accepts exactly what both do", () => {
+    const ipv4 = toRegExp(formats.ipv4);
+    const uuid = toRegExp(formats.uuid);
+    const oracle = (input: string): boolean => {
+      const parts = input.split(" ");
+      return (
+        parts.length === 2
+        && ipv4.test(parts[0] ?? "")
+        && uuid.test(parts[1] ?? "")
+      );
+    };
+    const { inputs, expected } = table(
+      [
+        [sample, true],
+        [`10.0.0.255 ${id.toUpperCase()}`, true],
+        [`192.0.2.256 ${id}`, false],
+        [`${address}  ${id}`, false],
+        [`${id} ${address}`, false],
+        [address, false],
+      ],
+      oracle,
+    );
+    expect(disagreements(line, inputs, expected)).toEqual([]);
+  });
+
+  test("a parse names each format's rules under its prefix", () => {
+    const result = parse(sample);
+    attest.variant(result, "ok", true);
+    const renamed =
+      (prefix: string, entry: string) =>
+      ([rule, text]: readonly [string, string]) =>
+        [rule === entry ? prefix : `${prefix}.${rule}`, text] as const;
+    const alone = (
+      format: typeof formats.ipv4 | typeof formats.uuid,
+      text: string,
+    ) => {
+      const standalone = toParser(format)(text);
+      attest.variant(standalone, "ok", true);
+      return named(standalone.node);
+    };
+
+    expect(named(result.node)).toEqual([
+      ["line", sample],
+      ...alone(formats.ipv4, address).map(renamed("ip", "ipv4")),
+      ...alone(formats.uuid, id).map(renamed("id", "uuid")),
+    ]);
+  });
+
+  test("a failure names the included rule", () => {
+    const first = parse("x");
+    attest.variant(first, "ok", false);
+    expect(first.message).toBe('Expected ip at 1:1, found "x".');
+
+    const inner = parse("192.0.2.x");
+    attest.variant(inner, "ok", false);
+    expect(inner.message).toBe('Expected ip.decOctet at 1:9, found "x".');
+  });
+
+  test("the combined pattern is still linear", () => {
+    expect(verdict(analyze(line))).toBe("linear");
+    expect(toRegExp(line).test(sample)).toBe(true);
+  });
+
+  test("formats whose rules share names are included side by side", () => {
+    const endpoint = grammar()
+      .include("link", formats.uri)
+      .include("port", formats.port)
+      .compose("endpoint", ({ link, port }) =>
+        sequence([link, literal(" "), port]),
+      );
+    const names = endpoint.definitions.map(({ name }) => name);
+    expect(names).toContain("link.port");
+    expect(names).toContain("port");
+
+    const accepts = toParser(endpoint);
+    expect(accepts("http://a:99999 65535").ok).toBe(true);
+    expect(accepts("http://a:1 65536").ok).toBe(false);
+  });
 });

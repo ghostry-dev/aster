@@ -168,18 +168,125 @@ export type Vocabulary<$Rules extends RuleDefinition = RuleDefinition> = {
 };
 
 /**
- * What `.define()` accepts as a name: a string literal not already defined. A
- * rejected name intersects the argument with a message, which is what the
- * compiler then shows.
+ * What `.define()`, `.compose()`, and `.include()` accept as a name: a string
+ * literal without a `.`, which is not already a rule or the prefix of included
+ * rules. A rejected name intersects the argument with a message, which is what
+ * the compiler then shows.
+ *
+ * `.` is reserved because `.include()` names a grammar's rules under a prefix,
+ * `ip.decOctet`: no name written by hand can then be the name of an included
+ * rule, and no two includes can share one.
+ *
+ * Whether a name is a prefix is an intersection of the names with ``
+ * `${$Name}.${string}` ``, which the checker reduces without instantiating
+ * anything per rule. Extracting each name's prefix with a distributive
+ * conditional cost about a third more instantiations on the realistic grammar,
+ * since every `.define()` redoes it over every earlier name.
  */
 export type RuleName<
   $Name extends string,
   $Rules extends RuleDefinition,
 > = string extends $Name
   ? "rule names must be string literals"
-  : $Name extends $Rules["name"]
-    ? `rule "${$Name}" is already defined`
-    : unknown;
+  : $Name extends `${string}.${string}`
+    ? `rule names cannot contain ".", which separates an included grammar's prefix from its rules`
+    : $Name extends $Rules["name"]
+      ? `rule "${$Name}" is already defined`
+      : [$Rules["name"] & `${$Name}.${string}`] extends [never]
+        ? unknown
+        : `"${$Name}" is already the prefix of included rules`;
+
+/**
+ * An included rule's definition, as the type level sees it: its new name, any
+ * {@link Expr} as its body, and, carried beside them, what {@link Children} needs
+ * to infer its AST: the definition as the included grammar wrote it, with
+ * references by their names there, that grammar's rules, and the renaming.
+ * Renaming the references in the body's type instead would walk every body at
+ * every `.include()`; this defers the work to the AST types that ask for it.
+ *
+ * The body is typed as `Expr`, not as the included grammar's body, because its
+ * references are renamed at runtime: a consumer reading the IR must not be told
+ * a reference's old name. What is carried sits on the definition, not the body:
+ * `Expr` is a union, and intersecting it would make every body a union of
+ * intersections for {@link Children} to take apart node by node.
+ *
+ * The carried type is not there at runtime: the definition is plain data. The
+ * key is a string, not a unique symbol, so a consumer's declarations can write
+ * out an included grammar's inferred type, where a symbol this package does not
+ * export at runtime could not be named. It is optional, so plain data of the
+ * same shape is still assignable. A definition with no property in common with
+ * an all-optional type is not assignable to it, which is how
+ * {@link RuleChildren} tells an included definition from any other.
+ */
+type Scoped<
+  $Definition extends RuleDefinition,
+  $Rules extends RuleDefinition,
+  $Prefix extends string,
+  $Entry extends string,
+> = RuleDefinition<
+  Renamed<$Definition["name"], readonly [$Prefix, $Entry, readonly []]>,
+  Expr
+> & {
+  readonly "@ghostry/aster:included"?: {
+    readonly definition: $Definition;
+    readonly rules: $Rules;
+    readonly prefix: $Prefix;
+    readonly entry: $Entry;
+  };
+};
+
+/**
+ * The renamings from rule names in an included grammar to names in the grammar
+ * that includes it, innermost first, as nested triples: `[]`, or `[prefix,
+ * entry, rest]`, where the included grammar's entry takes the prefix as its
+ * whole name. Typed loosely: constrained to its own recursive shape, the
+ * checker explores that shape while checking {@link Children}'s declaration, and
+ * gives up with TS2589.
+ */
+type Path = readonly unknown[];
+
+/**
+ * A name as the grammar at the outer end of `$Path` knows it. Where an included
+ * grammar's entry is only known as `string`, as for a grammar that arrived as
+ * data, a name may be its entry or not, so it is either.
+ */
+type Renamed<
+  $Name extends string,
+  $Path extends Path,
+> = $Path extends readonly [
+  infer $Prefix extends string,
+  infer $Entry extends string,
+  infer $Rest extends readonly unknown[],
+]
+  ? Renamed<
+      string extends $Entry
+        ? $Prefix | `${$Prefix}.${$Name}`
+        : $Name extends $Entry
+          ? $Prefix
+          : `${$Prefix}.${$Name}`,
+      $Rest
+    >
+  : $Name;
+
+/**
+ * The definitions `.include($Prefix, grammar)` adds: each of the grammar's
+ * definitions, {@link Scoped}. One conditional per rule of the included grammar,
+ * and nothing per expression.
+ */
+type Included<
+  $Prefix extends string,
+  $Rules extends RuleDefinition,
+  $Entry extends string,
+> = IncludedEach<$Prefix, $Rules, $Entry, $Rules>;
+
+type IncludedEach<
+  $Prefix extends string,
+  $Each extends RuleDefinition,
+  $Entry extends string,
+  $Rules extends RuleDefinition,
+> = $Each extends RuleDefinition
+  ? Scoped<$Each, $Rules, $Prefix, $Entry>
+  : never;
 
 /**
  * The chain `grammar()` starts. Each builder sees only the rules defined before
@@ -194,6 +301,26 @@ export interface GrammarBuilder<$Rules extends RuleDefinition = never> {
     name: $Name & RuleName<$Name, $Rules>,
     build: (rules: Vocabulary<$Rules>) => $Body,
   ): GrammarBuilder<$Rules | RuleDefinition<$Name, $Body>>;
+
+  /**
+   * Add every rule of another grammar, named under `prefix`: its entry rule
+   * becomes `prefix` itself, and each other rule `name` becomes `prefix.name`,
+   * with the references inside the bodies renamed to match. Later rules refer
+   * to them by those names, and so do nodes and failure messages.
+   *
+   * Every rule of the grammar is added, in its order, and checked as
+   * `.define()` checks a body, so a grammar that arrived as data is validated
+   * here. The prefix is a rule name: it cannot contain `.`, and cannot be a
+   * rule or the prefix of included rules already.
+   */
+  include<
+    $Prefix extends string,
+    $Included extends RuleDefinition,
+    $Entry extends string = never,
+  >(
+    prefix: $Prefix & RuleName<$Prefix, $Rules>,
+    grammar: GrammarData<$Included, $Entry>,
+  ): GrammarBuilder<$Rules | Included<$Prefix, $Included, $Entry>>;
 
   /**
    * Finish the grammar with no entry rule, for a grammar whose rules are each
@@ -297,24 +424,46 @@ export interface Node<$Name extends string, $Children> {
 }
 
 /**
- * Each rule's body by name. One mapped type per grammar, so looking a body up
- * is a property read rather than a distribution over every definition.
+ * Each rule's definition by name. One mapped type per grammar, so looking a
+ * rule up is a property read rather than a distribution over every definition.
  */
-type Bodies<$Rules extends RuleDefinition> = {
-  readonly [R in $Rules as R["name"]]: R["body"];
+type Definitions<$Rules extends RuleDefinition> = {
+  readonly [R in $Rules as R["name"]]: R;
 };
 
 /**
- * The body of the rule named `$Name`. The `infer` restates what `.define()`
- * already guaranteed, which the checker cannot see through the mapped type.
+ * The definition of the rule named `$Name`. The `infer` restates what
+ * `.define()` already guaranteed, which the checker cannot see through the
+ * mapped type.
  */
-type BodyOf<
+type DefinitionOf<
   $Rules extends RuleDefinition,
   $Name extends string,
-> = Bodies<$Rules>[$Name & keyof Bodies<$Rules>] extends infer $Body extends
-  Expr
-  ? $Body
+> = Definitions<$Rules>[$Name
+  & keyof Definitions<$Rules>] extends infer $Definition extends RuleDefinition
+  ? $Definition
   : never;
+
+/**
+ * The children a rule's body contributes to its node. An included rule's are
+ * inferred from the definition it carries, against its own grammar's rules,
+ * with one more renaming on the path; an included grammar that included others
+ * carries their definitions in turn. The check is wrapped in a tuple so it does
+ * not distribute, and it is made once per rule, not per expression.
+ */
+type RuleChildren<
+  $Definition extends RuleDefinition,
+  $Rules extends RuleDefinition,
+  $Path extends Path = readonly [],
+> = [$Definition] extends [
+  { readonly "@ghostry/aster:included"?: infer $Scope extends Scope },
+]
+  ? RuleChildren<
+      $Scope["definition"],
+      $Scope["rules"],
+      readonly [$Scope["prefix"], $Scope["entry"], $Path]
+    >
+  : Children<$Definition["body"], $Rules, $Path>;
 
 /**
  * The children an expression contributes to the nearest enclosing named rule,
@@ -325,34 +474,54 @@ type BodyOf<
  * loop or a grammar that arrived as data is, has `unknown` children. Its shape
  * is not known statically, and inferring through `Sequence<readonly Expr[]>`
  * would never terminate.
+ *
+ * `$Path` renames the nodes of an included grammar's rules, which its
+ * references name as that grammar does; see {@link RuleChildren}.
  */
 export type Children<
   $Expr extends Expr,
   $Rules extends RuleDefinition,
+  $Path extends Path = readonly [],
 > = Expr extends $Expr
   ? unknown
   : $Expr extends RuleRef<infer $Name>
-    ? Node<$Name, Children<BodyOf<$Rules, $Name>, $Rules>>
+    ? Node<
+        Renamed<$Name, $Path>,
+        RuleChildren<DefinitionOf<$Rules, $Name>, $Rules, $Path>
+      >
     : $Expr extends Literal<infer $Value>
       ? $Value
       : $Expr extends Range | Except
         ? string
         : $Expr extends Sequence<infer $Items>
-          ? { readonly [I in keyof $Items]: Children<$Items[I], $Rules> }
+          ? {
+              readonly [I in keyof $Items]: Children<$Items[I], $Rules, $Path>;
+            }
           : $Expr extends Optional<infer $Body>
-            ? Children<$Body, $Rules> | undefined
+            ? Children<$Body, $Rules, $Path> | undefined
             : $Expr extends Repeat<infer $Body>
-              ? readonly Children<$Body, $Rules>[]
+              ? readonly Children<$Body, $Rules, $Path>[]
               : $Expr extends Either<infer $Alternatives>
-                ? Alternative<$Alternatives, $Rules>
+                ? Alternative<$Alternatives, $Rules, $Path>
                 : $Expr extends Union<infer $Alternatives>
                   ? {
                       [I in keyof $Alternatives]: Children<
                         $Alternatives[I],
-                        $Rules
+                        $Rules,
+                        $Path
                       >;
                     }[number]
                   : never;
+
+/**
+ * What a {@link Scoped} definition carries for {@link RuleChildren}.
+ */
+interface Scope {
+  readonly definition: RuleDefinition;
+  readonly rules: RuleDefinition;
+  readonly prefix: string;
+  readonly entry: string;
+}
 
 /**
  * `{ alternative: i, value }` for each alternative `i`, as one union.
@@ -360,12 +529,13 @@ export type Children<
 type Alternative<
   $Alternatives extends readonly Expr[],
   $Rules extends RuleDefinition,
+  $Path extends Path,
 > = {
   [I in keyof $Alternatives]: {
     readonly alternative: I extends `${infer $Index extends number}`
       ? $Index
       : never;
-    readonly value: Children<$Alternatives[I], $Rules>;
+    readonly value: Children<$Alternatives[I], $Rules, $Path>;
   };
 }[number];
 
@@ -402,7 +572,7 @@ export type HasEntry<$Grammar extends GrammarData> = [
  */
 export type Ast<$Rules extends RuleDefinition, $Name extends string> = Node<
   $Name,
-  Children<BodyOf<$Rules, $Name>, $Rules>
+  RuleChildren<DefinitionOf<$Rules, $Name>, $Rules>
 >;
 
 /**
@@ -411,7 +581,7 @@ export type Ast<$Rules extends RuleDefinition, $Name extends string> = Node<
  */
 export type AstOf<$Grammar extends GrammarData> =
   $Grammar extends GrammarData<infer $Rules, infer $Entry>
-    ? Node<$Entry, Children<BodyOf<$Rules, $Entry>, $Rules>>
+    ? Node<$Entry, RuleChildren<DefinitionOf<$Rules, $Entry>, $Rules>>
     : never;
 
 /**

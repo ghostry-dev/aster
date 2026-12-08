@@ -34,9 +34,10 @@ export abstract class AsterError extends Error {
 
 export namespace AsterError {
   /**
-   * Thrown by `.define()` when a grammar already has a rule by that name. The
-   * type of `.define()` rejects a literal duplicate first; this covers names
-   * that only exist at runtime and callers without type checking.
+   * Thrown by `.define()` when a grammar already has a rule by that name, and
+   * by `.define()` or `.include()` when the name is already the prefix of
+   * included rules. The types reject a literal duplicate first; this covers
+   * names that only exist at runtime and callers without type checking.
    */
   export class DuplicateRuleError extends AsterError {
     constructor(
@@ -52,6 +53,29 @@ export namespace AsterError {
         + `unique, and a rule cannot be redefined.`;
     }
   }
+
+  /**
+   * Thrown by `.define()`, `.compose()`, and `.include()` for a name containing
+   * `.`, which is reserved: `.include()` names a grammar's rules under a
+   * prefix, as `ip.decOctet`, so that no name written by hand is ever the name
+   * of an included rule. The types reject such a name first; this covers names
+   * that only exist at runtime and callers without type checking.
+   */
+  export class InvalidRuleNameError extends AsterError {
+    constructor(
+      /**
+       * The name given.
+       */
+      public readonly rule: string,
+    ) {
+      super();
+      this.name = "@ghostry/aster:InvalidRuleNameError";
+      this.message =
+        `Rule name "${rule}" contains ".", which is reserved: it separates `
+        + `the prefix of an included grammar from the names of its rules.`;
+    }
+  }
+
   /**
    * Thrown by `toPattern()`, `toRegExp()`, `toRegExpArguments()`, `toParser()`,
    * and `analyze()` when a grammar's `entry` names no rule in it. A grammar

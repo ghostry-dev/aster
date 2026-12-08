@@ -128,6 +128,24 @@ if (stamp.ok) {
 }
 ```
 
+To use formats inside a grammar of your own, include them under a prefix. A format's entry rule takes the prefix as its name and its other rules are named under it, so two formats never clash, and a parse names every part:
+
+```ts
+const request = grammar()
+  .include("client", formats.ipv4)
+  .include("id", formats.uuid)
+  .compose("request", ({ client, id }) => sequence([client, literal(" "), id]));
+
+const parsed = toParser(request)(
+  "192.0.2.1 123e4567-e89b-12d3-a456-426614174000",
+);
+if (parsed.ok) {
+  const [client] = parsed.node.children;
+  client.rule; // "client"
+  client.children[0].rule; // "client.decOctet"
+}
+```
+
 ## Safe by default
 
 A backtracking regex engine can take exponential time on a pattern that matches the same input in many ways, such as `(?:\w+| )*`. `toPattern` and `toRegExp` analyze every pattern and throw rather than return one that can take superlinear time:

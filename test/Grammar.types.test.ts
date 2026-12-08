@@ -19,7 +19,8 @@ import {
   type RuleNames,
   type RuleRef,
 } from "@ghostry/aster";
-import type { Equals, Expect } from "@ghostry/harness";
+import type { Expr } from "@ghostry/aster/unstable-ir";
+import type { Equals, Expect, Extends } from "@ghostry/harness";
 
 const { toParser, toRegExpArguments } = initialize();
 
@@ -304,6 +305,102 @@ export type ExceptAssertions = [
 ];
 
 /**
+ * `.include` names a grammar's rules under a prefix, its entry as the prefix
+ * itself, and its nodes carry those names.
+ */
+const twoDigits = grammar()
+  .define("digit", () => range("0", "9"))
+  .compose("year", ({ digit }) => sequence([digit, digit]));
+
+const stamped = grammar()
+  .include("y", twoDigits)
+  .compose("stamp", ({ y }) => sequence([y, literal("!")]));
+
+const restamped = grammar().include("s", stamped).compose();
+
+const pair = grammar()
+  .include(
+    "p",
+    grammar()
+      .define("digit", () => range("0", "9"))
+      .define("pair", ({ digit }) => sequence([digit, digit]))
+      .compose(),
+  )
+  .compose();
+
+type Year<$Prefix extends string> = Node<
+  $Prefix,
+  readonly [Node<`${$Prefix}.digit`, string>, Node<`${$Prefix}.digit`, string>]
+>;
+
+const withYear = grammar().include("y", twoDigits);
+
+type StampedVocabulary = Parameters<Parameters<typeof withYear.define>[1]>[0];
+
+/** A grammar that arrived as data, whose names are only known as strings. */
+function fromData(data: GrammarData) {
+  return grammar().include("d", data).compose();
+}
+
+type Body<$Grammar extends GrammarData, $Name extends string> = Extract<
+  $Grammar["definitions"][number],
+  { readonly name: $Name }
+>["body"];
+
+export type IncludeAssertions = [
+  Expect<
+    Equals<AstOf<typeof stamped>, Node<"stamp", readonly [Year<"y">, "!"]>>
+  >,
+  Expect<Equals<AstOf<typeof stamped.rules.y>, Year<"y">>>,
+  Expect<
+    Equals<AstOf<(typeof stamped.rules)["y.digit"]>, Node<"y.digit", string>>
+  >,
+  Expect<Equals<RuleNames<typeof stamped>, "y.digit" | "y" | "stamp">>,
+  Expect<Equals<keyof typeof stamped.rules, "y.digit" | "y" | "stamp">>,
+  Expect<Equals<RuleNames<typeof restamped>, "s.y.digit" | "s.y" | "s">>,
+  Expect<
+    Equals<
+      AstOf<typeof restamped.rules.s>,
+      Node<"s", readonly [Year<"s.y">, "!"]>
+    >
+  >,
+  Expect<Equals<RuleNames<typeof pair>, "p.digit" | "p.pair">>,
+  Expect<
+    Equals<
+      AstOf<(typeof pair.rules)["p.pair"]>,
+      Node<
+        "p.pair",
+        readonly [Node<"p.digit", string>, Node<"p.digit", string>]
+      >
+    >
+  >,
+  Expect<
+    Equals<
+      StampedVocabulary,
+      { readonly "y.digit": RuleRef<"y.digit">; readonly y: RuleRef<"y"> }
+    >
+  >,
+  /**
+   * An included body's references are renamed at runtime, so its type is any
+   * expression, never the included grammar's body with the old names.
+   */
+  Expect<Extends<Body<typeof stamped, "y">, Expr>>,
+  Expect<
+    Extends<
+      { readonly kind: "reference"; readonly name: "y.digit" },
+      Body<typeof stamped, "y">
+    >
+  >,
+  Expect<Equals<RuleNames<ReturnType<typeof fromData>>, "d" | `d.${string}`>>,
+  Expect<
+    Equals<
+      AstOf<ReturnType<typeof fromData>["rules"]["d"]>["children"],
+      unknown
+    >
+  >,
+];
+
+/**
  * Each case here must fail to compile. They sit in a function that never runs,
  * because `bun test` executes this file too and the duplicate would throw.
  */
@@ -357,6 +454,25 @@ export function rejected(wide: string): void {
 
   // @ts-expect-error a count is a number, not a string
   void repeat(literal("a"), "4");
+
+  // @ts-expect-error `.` is reserved for included rules
+  grammar().define("a.b", () => literal("x"));
+  // @ts-expect-error `.` is reserved for included rules
+  grammar().compose("a.b", () => literal("x"));
+  // @ts-expect-error `.` is reserved for included rules
+  grammar().include("a.b", twoDigits);
+  // @ts-expect-error `y` is already a rule
+  grammar().include("y", twoDigits).include("y", twoDigits);
+  const prefixed = grammar().include("p", pair);
+  // @ts-expect-error `p` is already the prefix of included rules
+  prefixed.define("p", () => literal("p"));
+  // @ts-expect-error `p` is already the prefix of included rules
+  prefixed.include("p", twoDigits);
+  const digits = grammar().define("digit", () => literal("0"));
+  // @ts-expect-error `digit` is already a rule
+  digits.include("digit", twoDigits);
+  // @ts-expect-error an included rule is reached by its new name
+  withYear.define("x", ({ digit }) => digit);
 }
 
 /**

@@ -10,8 +10,11 @@ import {
   sequence,
   union,
   zeroOrMore,
+  type GrammarData,
   type Vocabulary,
 } from "@ghostry/aster";
+import type { Expr } from "@ghostry/aster/unstable-ir";
+import { deep } from "./fixtures/deep.ts";
 import { attest, describe, expect, test } from "./index.ts";
 
 test("rules are stored in definition order as name-referenced plain data", () => {
@@ -285,5 +288,276 @@ describe("rules", () => {
       .compose();
     expect(Object.keys(composed.rules)).toEqual(["__proto__"]);
     expect(composed.rules.__proto__.entry).toBe("__proto__");
+  });
+});
+
+describe("rule names", () => {
+  test.each<[string, () => unknown]>([
+    // @ts-expect-error `.` is reserved; the runtime check is under test
+    ["define", () => grammar().define("a.b", () => literal("x"))],
+    // @ts-expect-error `.` is reserved; the runtime check is under test
+    ["compose", () => grammar().compose("a.b", () => literal("x"))],
+  ])("%s rejects a name containing a dot", ({ row: [, define] }) => {
+    const error = attest.throws(AsterError.InvalidRuleNameError, define);
+    expect(error).toBeInstanceOf(AsterError);
+    expect(error.name).toBe("@ghostry/aster:InvalidRuleNameError");
+    expect(error.rule).toBe("a.b");
+    expect(error.message).toContain('"a.b"');
+  });
+});
+
+describe("include", () => {
+  const year = grammar()
+    .define("digit", () => range("0", "9"))
+    .compose("year", ({ digit }) => sequence([digit, digit]));
+  const names = (included: GrammarData): readonly string[] =>
+    included.definitions.map((rule) => rule.name);
+
+  test("the entry takes the prefix, and every other rule is named under it", () => {
+    const composed = grammar().include("y", year).compose();
+
+    expect(composed.definitions).toEqual([
+      { name: "y.digit", body: { kind: "range", from: "0", to: "9" } },
+      {
+        name: "y",
+        body: {
+          kind: "sequence",
+          items: [
+            { kind: "reference", name: "y.digit" },
+            { kind: "reference", name: "y.digit" },
+          ],
+        },
+      },
+    ]);
+  });
+
+  test("later rules reach every included rule by its new name", () => {
+    let keys: readonly string[] = [];
+    const composed = grammar()
+      .define("dash", () => literal("-"))
+      .include("y", year)
+      .compose("date", (rules) => {
+        keys = Object.keys(rules);
+        return sequence([rules.y, rules.dash, rules["y.digit"]]);
+      });
+
+    expect(keys).toEqual(["dash", "y.digit", "y"]);
+    expect(Object.keys(composed.rules)).toEqual([
+      "dash",
+      "y.digit",
+      "y",
+      "date",
+    ]);
+    expect(composed.rules.y.entry).toBe("y");
+  });
+
+  test("every included body is a frozen copy", () => {
+    const composed = grammar().include("y", year).compose();
+    expectFrozen(composed);
+    expect(composed.definitions[1]?.body).not.toBe(year.definitions[1]?.body);
+    expect(JSON.parse(JSON.stringify(composed))).toEqual(composed);
+  });
+
+  test("every kind of expression is copied, with only references renamed", () => {
+    const kinds = grammar()
+      .define("a", () => literal("a"))
+      .compose("all", ({ a }) =>
+        sequence([
+          either(a, range("b", "c")),
+          union(literal("d"), a),
+          optional(a),
+          zeroOrMore(a),
+          oneOrMore(literal("e")),
+          except(a, range("x", "z")),
+        ]),
+      );
+    const [, all] = grammar().include("k", kinds).compose().definitions;
+    const [, original] = kinds.definitions;
+
+    const renamed = JSON.stringify(original?.body)
+      .split('"name":"a"')
+      .join('"name":"k.a"');
+    expect(JSON.stringify(all?.body)).toBe(renamed);
+  });
+
+  test("a grammar without an entry has every rule under the prefix", () => {
+    const composed = grammar()
+      .include(
+        "p",
+        grammar()
+          .define("digit", () => range("0", "9"))
+          .define("pair", ({ digit }) => sequence([digit, digit]))
+          .compose(),
+      )
+      .compose();
+
+    expect(names(composed)).toEqual(["p.digit", "p.pair"]);
+    expect(Object.keys(composed.rules)).not.toContain("p");
+  });
+
+  test("includes nest, prefix by prefix", () => {
+    const stamp = grammar()
+      .include("y", year)
+      .compose("stamp", ({ y }) => sequence([y, literal("!")]));
+    const composed = grammar().include("s", stamp).compose();
+
+    expect(names(composed)).toEqual(["s.y.digit", "s.y", "s"]);
+    expect(composed.rules.s.definitions[2]?.body).toEqual({
+      kind: "sequence",
+      items: [
+        { kind: "reference", name: "s.y" },
+        { kind: "literal", value: "!" },
+      ],
+    });
+  });
+
+  test("one grammar under two prefixes is two copies", () => {
+    const composed = grammar().include("a", year).include("b", year).compose();
+    expect(names(composed)).toEqual(["a.digit", "a", "b.digit", "b"]);
+  });
+
+  test("an entry rule other than the grammar's own takes the prefix", () => {
+    const composed = grammar().include("d", year.rules.digit).compose();
+    expect(names(composed)).toEqual(["d", "d.year"]);
+  });
+
+  test("a prefix cannot be a rule, or the prefix of rules, already", () => {
+    const included = grammar().include("y", year);
+
+    const again = attest.throws(AsterError.DuplicateRuleError, () =>
+      // @ts-expect-error `y` is already a rule; the runtime check is under test
+      included.include("y", year),
+    );
+    expect(again.rule).toBe("y");
+
+    const entryless = grammar().include(
+      "p",
+      grammar()
+        .define("a", () => literal("a"))
+        .compose(),
+    );
+    const defined = attest.throws(AsterError.DuplicateRuleError, () =>
+      // @ts-expect-error `p` is already a prefix; the runtime check is under test
+      entryless.define("p", () => literal("p")),
+    );
+    expect(defined.rule).toBe("p");
+    expect(defined.name).toBe("@ghostry/aster:DuplicateRuleError");
+    attest.throws(AsterError.DuplicateRuleError, () =>
+      // @ts-expect-error `p` is already a prefix; the runtime check is under test
+      entryless.include("p", year),
+    );
+
+    const ruled = grammar().define("digit", () => literal("0"));
+    attest.throws(AsterError.DuplicateRuleError, () =>
+      // @ts-expect-error `digit` is already a rule; the runtime check is under test
+      ruled.include("digit", year),
+    );
+  });
+
+  test("a prefix cannot contain a dot", () => {
+    const error = attest.throws(AsterError.InvalidRuleNameError, () =>
+      // @ts-expect-error `.` is reserved; the runtime check is under test
+      grammar().include("a.b", year),
+    );
+    expect(error.rule).toBe("a.b");
+  });
+
+  test("a rejected include leaves the builder unchanged", () => {
+    const base = grammar().define("dash", () => literal("-"));
+    attest.throws(AsterError.UnknownReferenceError, () =>
+      base.include("bad", {
+        definitions: [{ name: "x", body: { kind: "reference", name: "nope" } }],
+      }),
+    );
+    expect(names(base.include("y", year).compose())).toEqual([
+      "dash",
+      "y.digit",
+      "y",
+    ]);
+  });
+
+  test("a grammar that arrived as data is checked as it is included", () => {
+    const data: GrammarData = JSON.parse(JSON.stringify(year));
+    expect(grammar().include("y", data).compose().definitions).toEqual(
+      grammar().include("y", year).compose().definitions,
+    );
+
+    const unknown = attest.throws(AsterError.UnknownReferenceError, () =>
+      grammar().include("p", {
+        definitions: [{ name: "x", body: { kind: "reference", name: "nope" } }],
+      }),
+    );
+    expect(unknown.rule).toBe("p.x");
+    expect(unknown.reference).toBe("nope");
+
+    const reversed = attest.throws(AsterError.InvalidRangeError, () =>
+      grammar().include("p", {
+        definitions: [
+          { name: "x", body: { kind: "range", from: "z", to: "a" } },
+        ],
+        entry: "x",
+      }),
+    );
+    expect(reversed.rule).toBe("p");
+
+    const twice = attest.throws(AsterError.DuplicateRuleError, () =>
+      grammar().include("p", {
+        definitions: [
+          { name: "x", body: { kind: "literal", value: "a" } },
+          { name: "x", body: { kind: "literal", value: "b" } },
+        ],
+      }),
+    );
+    expect(twice.rule).toBe("p.x");
+
+    const missing = attest.throws(AsterError.UnknownRuleError, () =>
+      grammar().include("p", {
+        definitions: [{ name: "x", body: { kind: "literal", value: "a" } }],
+        entry: "y",
+      }),
+    );
+    expect(missing.rule).toBe("y");
+  });
+
+  test("a reference resolves only within the grammar it was written in", () => {
+    const error = attest.throws(AsterError.UnknownReferenceError, () =>
+      grammar()
+        .define("digit", () => range("0", "9"))
+        .include("p", {
+          definitions: [
+            { name: "x", body: { kind: "reference", name: "digit" } },
+          ],
+        }),
+    );
+    expect(error.rule).toBe("p.x");
+  });
+
+  test("a prefix named __proto__ is an own key", () => {
+    let keys: readonly string[] = [];
+    const composed = grammar()
+      .include("__proto__", year)
+      .compose("all", (rules) => {
+        keys = Object.keys(rules);
+        return rules.__proto__;
+      });
+    expect(keys).toEqual(["__proto__.digit", "__proto__"]);
+    expect(composed.rules.__proto__.entry).toBe("__proto__");
+  });
+
+  test("a body 10⁵ levels deep is included without recursion", () => {
+    const depth = 100_000;
+    const nested = grammar()
+      .define("deep", () => deep(depth))
+      .compose();
+    const composed = grammar().include("d", nested).compose();
+
+    let level = 0;
+    let body: Expr | undefined = composed.definitions[0]?.body;
+    while (body?.kind === "sequence") {
+      level += 1;
+      body = body.items[1];
+    }
+    expect(level).toBe(depth);
+    expect(body).toEqual({ kind: "literal", value: "ab" });
   });
 });
