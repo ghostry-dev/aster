@@ -16,7 +16,8 @@ import {
 } from "@ghostry/aster";
 import type { Expr } from "@ghostry/aster/unstable-ir";
 import { attest, describe, expect, test } from "./index.ts";
-import { backtrack, marks, type Event } from "./fixtures/backtrack.ts";
+import { backtrack, marks } from "./fixtures/backtrack.ts";
+import type { Event } from "./fixtures/trace.ts";
 import { deep } from "./fixtures/deep.ts";
 import { nearMisses } from "./fixtures/inputs.ts";
 import { realistic } from "./stress/Realistic.ts";

@@ -1,15 +1,7 @@
 import { contains } from "./CodePoints.ts";
 import type { Anchors } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
-import {
-  CHAR,
-  MARK,
-  MATCH,
-  SPLIT,
-  expand,
-  type Event,
-  type Machine,
-} from "./VM.ts";
+import { CHAR, MARK, MATCH, SPLIT, type Machine, type Match } from "./VM.ts";
 
 /**
  * The most (state, offset) pairs a search may track, as bits: 256 KiB, the
@@ -17,17 +9,6 @@ import {
  * Pike VM alone, so the visited set never grows with a long input.
  */
 export const BUDGET = 256 * 1024 * 8;
-
-/**
- * A search's success: the winning derivation's events in forward order, and the
- * match, in the shape the VM returns.
- */
-export interface Found {
-  readonly ok: true;
-  readonly events: readonly Event[];
-  readonly start: number;
-  readonly end: number;
-}
 
 /**
  * Whether a search of `input` fits in {@link BUDGET}.
@@ -56,12 +37,13 @@ export function bounded(machine: Machine, input: string): boolean {
  * It returns `undefined` when nothing matches. It does not report why, since
  * the VM's nearest miss needs every attempt's threads in lockstep; the parser
  * runs the VM for that. The buffers are kept between calls, which is safe
- * because a search is synchronous and calls no outside code. Call it only on an
- * input {@link bounded} accepts.
+ * because a search is synchronous and calls no outside code. The match's trace
+ * is the undo log itself, not a copy, so read it before the next search. Call
+ * this only on an input {@link bounded} accepts.
  */
 export function searcher(
   machine: Machine,
-): (input: string, anchors: Anchors) => Found | undefined {
+): (input: string, anchors: Anchors) => Match | undefined {
   const { op, next, second, land, low, high, sets } = machine;
   const size = op.length;
   /**
@@ -133,10 +115,13 @@ export function searcher(
             state = next[state] ?? -1;
           } else if (kind === MATCH) {
             if (pinned && offset !== length) break;
-            const events: Event[] = [];
-            for (let at = 0; at < logged; at += 2)
-              expand(machine, log[at] ?? -1, log[at + 1] ?? -1, events);
-            return { ok: true, events, start: origin, end: offset };
+            return {
+              ok: true,
+              trace: log,
+              length: logged,
+              start: origin,
+              end: offset,
+            };
           } else {
             throw new AsterError.InternalError(
               `state ${state} is not runnable`,

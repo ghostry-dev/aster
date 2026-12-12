@@ -1,4 +1,5 @@
 import { BUDGET, bounded, searcher } from "#internal/Backtrack";
+import type { Anchors } from "#internal/Emit";
 import { compile, type Program } from "#internal/NFA";
 import { load, run } from "#internal/VM";
 import {
@@ -20,11 +21,15 @@ import { describe, expect, test } from "./index.ts";
 import { ANCHORINGS, WHOLE, backtrack } from "./fixtures/backtrack.ts";
 import { deep } from "./fixtures/deep.ts";
 import { nearMisses, strings } from "./fixtures/inputs.ts";
+import { unpack, type Event } from "./fixtures/trace.ts";
 import { realistic } from "./stress/Realistic.ts";
 
 type Realistic = RuleNames<typeof realistic>;
 
-const searches = new WeakMap<Program, ReturnType<typeof searcher>>();
+const searches = new WeakMap<
+  Program,
+  (input: string, anchors: Anchors) => readonly Event[] | undefined
+>();
 
 /**
  * The search's answer in the oracle's shape: the winning events, or
@@ -34,10 +39,15 @@ const searches = new WeakMap<Program, ReturnType<typeof searcher>>();
 function events(program: Program, input: string, anchors = WHOLE) {
   let search = searches.get(program);
   if (search === undefined) {
-    search = searcher(load(program));
+    const machine = load(program);
+    const find = searcher(machine);
+    search = (input, anchors) => {
+      const match = find(input, anchors);
+      return match && unpack(machine, match);
+    };
     searches.set(program, search);
   }
-  return search(input, anchors)?.events;
+  return search(input, anchors);
 }
 
 /**
@@ -182,7 +192,9 @@ describe("the budget", () => {
     expect(bounded(machine, short)).toBe(true);
     const vm = run(machine, short, WHOLE);
     expect(vm.ok).toBe(true);
-    expect(events(program, short)).toEqual(vm.ok ? vm.events : undefined);
+    expect(events(program, short)).toEqual(
+      vm.ok ? unpack(machine, vm) : undefined,
+    );
   });
 });
 

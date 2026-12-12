@@ -25,6 +25,7 @@ import {
 } from "./fixtures/backtrack.ts";
 import { deep } from "./fixtures/deep.ts";
 import { nearMisses, strings } from "./fixtures/inputs.ts";
+import { unpack } from "./fixtures/trace.ts";
 import { realistic } from "./stress/Realistic.ts";
 
 const { toRegExp } = initialize({ allowedComplexity: "exponential" });
@@ -49,8 +50,9 @@ function machineOf(program: Program): Machine {
  * The VM's answer in the oracle's shape: the winning events, or `undefined`.
  */
 function events(program: Program, input: string, anchors = WHOLE) {
-  const result = run(machineOf(program), input, anchors);
-  return result.ok ? result.events : undefined;
+  const machine = machineOf(program);
+  const result = run(machine, input, anchors);
+  return result.ok ? unpack(machine, result) : undefined;
 }
 
 /**

@@ -1,21 +1,28 @@
 import { contains, merge, type CodePointSet } from "./CodePoints.ts";
 import type { Anchors } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
-import type { Mark, Program } from "./NFA.ts";
+import type { Program } from "./NFA.ts";
 import type { Expectation } from "./Types.ts";
 
 /**
- * A mark on the winning path, with the UTF-16 offset where it was passed.
+ * A match, from `start` to `end`, and the trace of the derivation that won.
+ *
+ * `trace` is packed: its first `length` elements are pairs, in forward order,
+ * of a `mark` state and the UTF-16 offset where it was passed. Each pair stands
+ * for the whole run of marks that starts at that state, so a reader follows
+ * `next` from it for as long as the state is a mark. Anything past `length` is
+ * left over from earlier work.
  */
-export interface Event {
-  readonly mark: Mark;
-  readonly offset: number;
+export interface Match {
+  readonly ok: true;
+  readonly trace: Int32Array;
+  readonly length: number;
+  readonly start: number;
+  readonly end: number;
 }
 
 /**
- * The outcome of running a program over an input. On success, `events` is the
- * winning thread's trace in forward order, and the match covers `start` to
- * `end`.
+ * The outcome of running a program over an input.
  *
  * On failure, `offset` and `expected` describe the nearest miss: of every
  * attempt, the one that consumed the most input before it failed, the earliest
@@ -27,12 +34,7 @@ export interface Event {
  * attempt, from offset 0.
  */
 export type Run =
-  | {
-      readonly ok: true;
-      readonly events: readonly Event[];
-      readonly start: number;
-      readonly end: number;
-    }
+  | Match
   | {
       readonly ok: false;
       readonly offset: number;
@@ -45,6 +47,14 @@ export const MARK = 1;
 export const SPLIT = 2;
 export const CHAR = 3;
 export const MATCH = 4;
+
+/**
+ * What a `mark` state records, in {@link Machine.mark}. Zero is every state that
+ * is not a mark, so it also ends a run of them.
+ */
+export const ENTER = 1;
+export const EXIT = 2;
+export const CHOICE = 3;
 
 /**
  * A {@link Program} packed for running, built once per parser by {@link load}.
@@ -83,8 +93,18 @@ export interface Machine {
   readonly high: Int32Array;
   /** `char`: its set, searched when it has more than one range. */
   readonly sets: readonly (CodePointSet | undefined)[];
-  /** `mark`: what it records. */
-  readonly marks: readonly (Mark | undefined)[];
+  /** `mark`: {@link ENTER}, {@link EXIT}, or {@link CHOICE}. */
+  readonly mark: Uint8Array;
+  /**
+   * `mark`: what it is about, as a number, so the replay compares integers. An
+   * enter or exit has its rule's index in `rules`, and a choice the post-order
+   * index of the deciding node within its rule's body. -1 for other states.
+   */
+  readonly subject: Int32Array;
+  /** `mark`: a choice's branch. */
+  readonly branch: Int32Array;
+  /** The name of every rule the program enters. */
+  readonly rules: readonly string[];
 }
 
 /**
@@ -102,7 +122,18 @@ export function load(program: Program): Machine {
   const low = new Int32Array(size).fill(-1);
   const high = new Int32Array(size).fill(-1);
   const sets: (CodePointSet | undefined)[] = new Array<undefined>(size);
-  const marks: (Mark | undefined)[] = new Array<undefined>(size);
+  const mark = new Uint8Array(size);
+  const subject = new Int32Array(size).fill(-1);
+  const branch = new Int32Array(size);
+  const rules: string[] = [];
+  const indices = new Map<string, number>();
+  const indexOf = (rule: string): number => {
+    const known = indices.get(rule);
+    if (known !== undefined) return known;
+    indices.set(rule, rules.length);
+    rules.push(rule);
+    return rules.length - 1;
+  };
 
   for (let state = 0; state < size; state += 1) {
     const instruction = instructions[state];
@@ -114,7 +145,14 @@ export function load(program: Program): Machine {
       case "mark":
         op[state] = MARK;
         next[state] = instruction.next;
-        marks[state] = instruction.mark;
+        if (instruction.mark.kind === "choice") {
+          mark[state] = CHOICE;
+          subject[state] = instruction.mark.node;
+          branch[state] = instruction.mark.branch;
+        } else {
+          mark[state] = instruction.mark.kind === "enter" ? ENTER : EXIT;
+          subject[state] = indexOf(instruction.mark.rule);
+        }
         break;
       case "split":
         op[state] = SPLIT;
@@ -178,8 +216,8 @@ export function load(program: Program): Machine {
       current = next[current] ?? -1;
     }
     const end = op[current] === MARK ? (land[current] ?? -1) : current;
-    for (let mark = chain.pop(); mark !== undefined; mark = chain.pop())
-      land[mark] = end;
+    for (let at = chain.pop(); at !== undefined; at = chain.pop())
+      land[at] = end;
   }
 
   return {
@@ -192,7 +230,10 @@ export function load(program: Program): Machine {
     low,
     high,
     sets,
-    marks,
+    mark,
+    subject,
+    branch,
+    rules,
   };
 }
 
@@ -440,12 +481,7 @@ export function run(machine: Machine, input: string, anchors: Anchors): Run {
   }
 
   if (matchStart !== -1)
-    return {
-      ok: true,
-      events: events(machine, matchTrace),
-      start: matchStart,
-      end: matchEnd,
-    };
+    return { ...pack(matchTrace), start: matchStart, end: matchEnd };
   if (!retried)
     return {
       ok: false,
@@ -495,7 +531,8 @@ function expected(
       if (!end) found.push({ kind: "end" });
       end = true;
     } else if (kind === CHAR) {
-      const rule = started(traces[index] ?? null)?.outermost;
+      const open = started(traces[index] ?? null);
+      const rule = open === null ? undefined : machine.rules[open.outermost];
       if (rule === undefined) {
         if (characters.length === 0) found.push("characters");
         characters.push(...(machine.sets[state] ?? []));
@@ -518,11 +555,11 @@ function expected(
 /**
  * The rules entered at `offset` and still open, innermost first, as a
  * persistent stack. `outermost` is the bottom of the stack, carried on every
- * entry so it is read in O(1).
+ * entry so it is read in O(1). Rules are indices into the machine's `rules`.
  */
 interface Started {
-  readonly rule: string;
-  readonly outermost: string;
+  readonly rule: number;
+  readonly outermost: number;
   readonly previous: Started | null;
 }
 
@@ -543,7 +580,8 @@ function opened(
   machine: Machine,
   offset: number,
 ): (trace: Trace | null) => Started | null {
-  const { op, next, marks, rule: root } = machine;
+  const { next, mark, subject } = machine;
+  const root = machine.rules.indexOf(machine.rule);
   const memo = new Map<Trace, Started | null>();
   return (trace) => {
     const pending: Trace[] = [];
@@ -557,17 +595,19 @@ function opened(
     for (let at = pending.length - 1; at >= 0; at -= 1) {
       const entry = pending[at];
       if (entry === undefined) break;
-      for (let state = entry.state; op[state] === MARK;) {
-        const mark = marks[state];
-        if (mark?.kind === "enter" && mark.rule !== root)
+      for (
+        let state = entry.state, kind = mark[state] ?? 0;
+        kind !== 0;
+        state = next[state] ?? -1, kind = mark[state] ?? 0
+      ) {
+        const rule = subject[state] ?? -1;
+        if (kind === ENTER && rule !== root)
           stack = {
-            rule: mark.rule,
-            outermost: stack?.outermost ?? mark.rule,
+            rule,
+            outermost: stack?.outermost ?? rule,
             previous: stack,
           };
-        else if (mark?.kind === "exit" && stack?.rule === mark.rule)
-          stack = stack.previous;
-        state = next[state] ?? -1;
+        else if (kind === EXIT && stack?.rule === rule) stack = stack.previous;
       }
       memo.set(entry, stack);
     }
@@ -576,40 +616,22 @@ function opened(
 }
 
 /**
- * The trace in forward order, each entry expanded into its run of marks. The
- * list is linked newest first, so its entries are read into an array and walked
- * backwards rather than recursively.
+ * A thread's trace as {@link Match} packs it. The list is linked newest first,
+ * so it is measured and then written from the back.
  */
-function events(machine: Machine, trace: Trace | null): readonly Event[] {
-  const entries: Trace[] = [];
-  for (let node = trace; node !== null; node = node.previous)
-    entries.push(node);
-  const forward: Event[] = [];
-  for (let at = entries.length - 1; at >= 0; at -= 1) {
-    const entry = entries[at];
-    if (entry === undefined) break;
-    expand(machine, entry.state, entry.offset, forward);
+function pack(trace: Trace | null): {
+  readonly ok: true;
+  readonly trace: Int32Array;
+  readonly length: number;
+} {
+  let length = 0;
+  for (let node = trace; node !== null; node = node.previous) length += 2;
+  const packed = new Int32Array(length);
+  let at = length;
+  for (let node = trace; node !== null; node = node.previous) {
+    at -= 2;
+    packed[at] = node.state;
+    packed[at + 1] = node.offset;
   }
-  return forward;
-}
-
-/**
- * Append the marks of the run that starts at `state`, all passed at `offset`,
- * to `into`. A trace entry names only a run's first state, so this is how every
- * engine turns its entries back into events.
- */
-export function expand(
-  machine: Machine,
-  state: number,
-  offset: number,
-  into: Event[],
-): void {
-  const { op, next, marks } = machine;
-  for (let current = state; op[current] === MARK;) {
-    const mark = marks[current];
-    if (mark === undefined)
-      throw new AsterError.InternalError(`state ${current} has no mark`);
-    into.push({ mark, offset });
-    current = next[current] ?? -1;
-  }
+  return { ok: true, trace: packed, length };
 }

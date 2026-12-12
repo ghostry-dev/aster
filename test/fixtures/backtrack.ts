@@ -1,10 +1,8 @@
 import { contains, merge } from "#internal/CodePoints";
 import type { Anchors } from "#internal/Emit";
 import type { Program } from "#internal/NFA";
-import type { Event } from "#internal/VM";
 import type { Expectation, PatternOptions } from "@ghostry/aster";
-
-export type { Event };
+import type { Event } from "./trace.ts";
 
 interface Trace {
   readonly event: Event;
