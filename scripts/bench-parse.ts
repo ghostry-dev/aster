@@ -10,6 +10,7 @@
  * `dist/`, since it imports `@ghostry/aster` by self-reference like the tests
  * do.
  */
+import { searcher } from "#internal/Backtrack";
 import { compile } from "#internal/NFA";
 import { load, run } from "#internal/VM";
 import {
@@ -63,6 +64,7 @@ for (const [rule, input] of CASES) {
   const regex = toRegExp(realistic.rules[rule]);
   const parse = toParser(realistic.rules[rule]);
   const machine = load(compile(realistic, rule));
+  const search = searcher(machine);
   const missed = `${input.slice(0, -1)}\u0000`;
   if (!regex.test(input) || !parse(input).ok || parse(missed).ok)
     throw new Error(`${rule} does not accept its sample`);
@@ -71,6 +73,7 @@ for (const [rule, input] of CASES) {
     regex: format(measure(() => regex.test(input))),
     parse: format(measure(() => parse(input))),
     vm: format(measure(() => run(machine, input, { start: true, end: true }))),
+    search: format(measure(() => search(input, { start: true, end: true }))),
     rejected: format(measure(() => parse(missed))),
   };
 }

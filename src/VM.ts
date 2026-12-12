@@ -39,11 +39,12 @@ export type Run =
       readonly expected: readonly Expectation[];
     };
 
-const JUMP = 0;
-const MARK = 1;
-const SPLIT = 2;
-const CHAR = 3;
-const MATCH = 4;
+/** A {@link Machine}'s opcodes, one per kind of state. */
+export const JUMP = 0;
+export const MARK = 1;
+export const SPLIT = 2;
+export const CHAR = 3;
+export const MATCH = 4;
 
 /**
  * A {@link Program} packed for running, built once per parser by {@link load}.
@@ -580,7 +581,6 @@ function opened(
  * backwards rather than recursively.
  */
 function events(machine: Machine, trace: Trace | null): readonly Event[] {
-  const { op, next, marks } = machine;
   const entries: Trace[] = [];
   for (let node = trace; node !== null; node = node.previous)
     entries.push(node);
@@ -588,13 +588,28 @@ function events(machine: Machine, trace: Trace | null): readonly Event[] {
   for (let at = entries.length - 1; at >= 0; at -= 1) {
     const entry = entries[at];
     if (entry === undefined) break;
-    for (let state = entry.state; op[state] === MARK;) {
-      const mark = marks[state];
-      if (mark === undefined)
-        throw new AsterError.InternalError(`state ${state} has no mark`);
-      forward.push({ mark, offset: entry.offset });
-      state = next[state] ?? -1;
-    }
+    expand(machine, entry.state, entry.offset, forward);
   }
   return forward;
+}
+
+/**
+ * Append the marks of the run that starts at `state`, all passed at `offset`,
+ * to `into`. A trace entry names only a run's first state, so this is how every
+ * engine turns its entries back into events.
+ */
+export function expand(
+  machine: Machine,
+  state: number,
+  offset: number,
+  into: Event[],
+): void {
+  const { op, next, marks } = machine;
+  for (let current = state; op[current] === MARK;) {
+    const mark = marks[current];
+    if (mark === undefined)
+      throw new AsterError.InternalError(`state ${current} has no mark`);
+    into.push({ mark, offset });
+    current = next[current] ?? -1;
+  }
 }

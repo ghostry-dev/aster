@@ -1,3 +1,4 @@
+import { bounded, searcher } from "./Backtrack.ts";
 import type { Anchors } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
 import { failure } from "./Failure.ts";
@@ -30,9 +31,14 @@ export function toParser(
   const root = tables[last];
   if (root === undefined) throw new AsterError.InternalError(`no rule ${rule}`);
 
+  const search = searcher(machine);
+
   return (input) => {
-    const result = run(machine, input, anchors);
     const source = new Source(input);
+    const found = bounded(machine, input) ? search(input, anchors) : undefined;
+    if (found !== undefined)
+      return { ok: true, node: replay(root, tables, found, source) };
+    const result = run(machine, input, anchors);
     if (!result.ok) return failure(source, result.offset, result.expected);
     return { ok: true, node: replay(root, tables, result, source) };
   };
