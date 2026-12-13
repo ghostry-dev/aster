@@ -1,4 +1,4 @@
-import { analyze, type Repetition } from "./Analyze.ts";
+import { analyze, type Repetition } from "./Analyze/index.ts";
 import { anchor, anchors, emit, type Anchors, type Fragment } from "./Emit.ts";
 import { AsterError } from "./Error.ts";
 import { toParser } from "./Parse.ts";

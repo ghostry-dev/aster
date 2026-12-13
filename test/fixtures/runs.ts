@@ -1,4 +1,4 @@
-import type { Repetition } from "#internal/Analyze";
+import type { Repetition } from "#internal/Analyze/index";
 import { contains, type CodePointSet } from "#internal/CodePoints";
 import type { Anchors, Regex } from "#internal/Emit";
 
