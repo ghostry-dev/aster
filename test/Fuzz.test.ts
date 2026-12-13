@@ -106,6 +106,18 @@ function draw(random: Random): ReturnType<typeof randomGrammar> {
 }
 
 /**
+ * Whether the emitter folded a run into a count: the pattern has an exact one,
+ * and the grammar no repetition that asks for one. It misses a fold in a
+ * grammar that has both, so it only undercounts.
+ */
+function folds(grammar: GrammarData, pattern: string): boolean {
+  return (
+    /(?<!\\|\\u)\{[0-9]+\}/u.test(pattern)
+    && !/"min":([0-9]+),"max":\1\}/u.test(JSON.stringify(grammar))
+  );
+}
+
+/**
  * Likely members (random derivations written out), their near misses, two of
  * them inside other text, for the anchorings that look for a match within the
  * input, and every short string over the grammar's alphabet.
@@ -145,6 +157,10 @@ test(
      * went unchecked cannot pass.
      */
     const compared = new Map<unknown, number>();
+    /**
+     * How many patterns write a run as a count the grammar does not have.
+     */
+    let folded = 0;
 
     for (let run = 0; run < RUNS && failures.length < 5; run += 1) {
       const seed = SEED + run;
@@ -165,6 +181,7 @@ test(
           const pattern = toPattern(enter(grammar, rule), { anchored });
           const v = toRegExp(enter(grammar, rule), { anchored });
           const u = new RegExp(pattern, "u");
+          if (folds(grammar, pattern)) folded += 1;
           const parse = toParser(enter(grammar, rule), { anchored });
           const parseTwin = toParser(enter(twin, rule), { anchored });
           const oracle = capturing(grammar, rule, anchors);
@@ -247,6 +264,14 @@ test(
               continue;
             }
             if (!result.ok || spans === undefined) continue;
+            /**
+             * The capturing regex writes every run out, so this also compares
+             * which match a folded pattern finds, not only whether it does.
+             */
+            const match = v.exec(input);
+            const found = match && [match.index, match.index + match[0].length];
+            if (JSON.stringify(found) !== JSON.stringify(spans[0]))
+              fail(input, "the regex finds another match", spans[0], found);
             if (anchored === true && drawn.samples.has(input)) accepted += 1;
             compared.set(anchored, (compared.get(anchored) ?? 0) + 1);
             const parsed = derived(grammar, rule, result.node);
@@ -274,6 +299,7 @@ test(
      */
     expect(accepted).toBeGreaterThan(samples * 0.8);
     expect([...compared].filter(([, count]) => count === 0)).toEqual([]);
+    if (RUNS >= 100) expect(folded).toBeGreaterThan(RUNS / 10);
   },
   Math.max(60_000, RUNS * 100),
 );
@@ -284,7 +310,8 @@ test(
  * match priority the same way. A finding that fell back to the priority-free
  * analysis, past the budget, only has to be at least as severe. recheck is
  * slower than everything else here, so this covers a third of the seeds, and
- * skips a pattern recheck cannot decide.
+ * skips a pattern recheck cannot decide in two seconds. Fewer than one in a
+ * hundred takes a tenth of one.
  */
 test(
   `the analysis agrees with recheck on ${Math.ceil(RUNS / 3)} random grammars`,
@@ -308,7 +335,10 @@ test(
         for (const anchored of [true, false, "start", "end"] as const) {
           const ours = analyze(enter(grammar, rule), { anchored });
           const pattern = toPattern(enter(grammar, rule), { anchored });
-          const theirs = checkSync(pattern, "u", { checker: "automaton" });
+          const theirs = checkSync(pattern, "u", {
+            checker: "automaton",
+            timeout: 2_000,
+          });
           if (theirs.status === "unknown") continue;
           decided += 1;
           const mine = rank(
@@ -345,11 +375,12 @@ test(
  * analysis but the emitted structure, since recheck only models one match. On a
  * finding's attack the cost grows superlinearly, and no faster than the degree
  * found: an attack pumps the first link of a chain, so it shows a degree of at
- * least 2, not all of it. Where the analysis says linear, the cost grows
- * linearly on the priority-free analysis's attack. Every verdict also sits
- * between one match's and the priority-free bound. Degrees past 3 and
- * exponential findings get only the bounds, since measuring them would take too
- * long.
+ * least 2, not all of it. A long pattern's fixed cost hides the growth on a
+ * short input, so an attack that looks linear is measured again on longer ones.
+ * Where the analysis says linear, the cost grows linearly on the priority-free
+ * analysis's attack. Every verdict also sits between one match's and the
+ * priority-free bound. Degrees past 3 and exponential findings get only the
+ * bounds, since measuring them would take too long.
  */
 test(
   `repeated runs cost what the analysis says on ${Math.ceil(RUNS / 3)} random grammars`,
@@ -407,6 +438,20 @@ test(
             let slope: number;
             try {
               slope = growth(machine, witness.attack, ends, repetition, 16);
+              for (
+                let pumps = 32;
+                found.complexity === "polynomial"
+                && slope < 1.4
+                && pumps <= 128;
+                pumps *= 2
+              )
+                slope = growth(
+                  machine,
+                  witness.attack,
+                  ends,
+                  repetition,
+                  pumps,
+                );
             } catch {
               continue;
             }

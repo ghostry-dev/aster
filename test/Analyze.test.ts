@@ -145,6 +145,17 @@ const shapes = grammar()
       range("\u0000", "\u{10FFFF}"),
     ]),
   )
+  /**
+   * Two rules with the same text, which the pattern folds together:
+   * `(?:\.[a-z]+){2}` and `(?:[a-z]+){4}`. The copies cost what they would
+   * written out, so only the second, with nothing between its loops, is slow.
+   */
+  .define("label", () => sequence([literal("."), oneOrMore(range("a", "z"))]))
+  .define("suffix", () => sequence([literal("."), oneOrMore(range("a", "z"))]))
+  .define("foldedApart", ({ label, suffix }) => sequence([label, suffix]))
+  .define("foldedTogether", ({ word, letters }) =>
+    sequence([word, letters, word, letters]),
+  )
   .compose();
 
 type Shape = RuleNames<typeof shapes>;
@@ -188,6 +199,9 @@ describe("verdicts", () => {
     /** An except is the class the engine runs, overlaps included. */
     ["strict", "linear", 0, ""],
     ["loose", "exponential", 0, "loose"],
+    /** A run the pattern folds is as many loops as it has copies. */
+    ["foldedApart", "linear", 0, ""],
+    ["foldedTogether", "polynomial", 4, "foldedTogether"],
   ];
 
   test.each(cases)("%s is %s", ({ row: [rule, complexity, degree, where] }) => {
@@ -267,6 +281,11 @@ describe("verdicts", () => {
       if (found.complexity === "polynomial") expect(found.degree).toBe(degree);
     },
   );
+
+  test("the folded shapes are folded", () => {
+    expect(toPattern(shapes.rules.foldedApart)).toBe("^(?:\\.[a-z]+){2}$");
+    expect(toPattern(shapes.rules.foldedTogether)).toBe("^(?:[a-z]+){4}$");
+  });
 
   test("every rule of the realistic grammar is linear", () => {
     const slow = realistic.definitions

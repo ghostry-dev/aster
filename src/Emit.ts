@@ -44,6 +44,11 @@ type Level =
  * the text, in the same function, so the two cannot disagree about grouping,
  * collapsing, or dropped empties.
  *
+ * The one difference is that a run the text folds into a count stays written
+ * out here. An exact count is that many copies to an engine and to the
+ * analysis, so nothing is lost, and the copies may come from different rules,
+ * which a finding has to tell apart.
+ *
  * `rule` marks where a named rule's text was inlined. It writes nothing; it
  * lets a finding name the rule it is in. A reused rule's node is shared, so
  * this is a DAG, and a walk that treats it as a tree expands each occurrence,
@@ -66,19 +71,33 @@ export type Regex =
  * An emitted expression: its text, how tightly the text binds, and its
  * structure. `set` is present when the expression matches exactly one code
  * point from a known set, which is what lets an `either` of such expressions
- * collapse into a single character class.
+ * collapse into a single character class. `nullable` says whether it can match
+ * the empty string. `power` is present when the text is one operand with an
+ * exact count, so that equal neighbours can add their counts up.
  */
 export interface Fragment {
   readonly text: string;
   readonly level: Level;
   readonly set: CodePointSet | undefined;
+  readonly nullable: boolean;
+  readonly power?: Power;
   readonly node: Regex;
+}
+
+/**
+ * An operand as a quantifier applies to it, grouped if it has to be, and how
+ * many times it is matched.
+ */
+interface Power {
+  readonly base: string;
+  readonly count: number;
 }
 
 const NOTHING: Fragment = {
   text: "",
   level: EMPTY,
   set: undefined,
+  nullable: true,
   node: { kind: "empty" },
 };
 
@@ -206,6 +225,7 @@ function literal(value: string): Fragment {
     text: points.map(escapeOutside).join(""),
     level: CONCAT,
     set: undefined,
+    nullable: false,
     node: {
       kind: "concat",
       parts: points.map((point) => ({ kind: "class", set: [[point, point]] })),
@@ -217,16 +237,182 @@ function sequence(parts: readonly Fragment[]): Fragment {
   const present = parts.filter((part) => part.level !== EMPTY);
   if (present.length === 0) return NOTHING;
   if (present.length === 1) return present[0] ?? NOTHING;
+  const node: Regex = {
+    kind: "concat",
+    parts: present.map((part) => part.node),
+  };
+  const terms = condense(present);
+  const [only] = terms;
+  if (terms.length === 1 && only !== undefined)
+    return { ...only, set: undefined, node };
   return {
-    text: present
-      .map((part) =>
-        part.level === ALTERNATION ? group(part.text) : part.text,
-      )
-      .join(""),
+    text: terms.map(written).join(""),
     level: CONCAT,
     set: undefined,
-    node: { kind: "concat", parts: present.map((part) => part.node) },
+    nullable: terms.every((term) => term.nullable),
+    node,
   };
+}
+
+/**
+ * The part of a fragment that decides how a sequence writes it.
+ */
+type Term = Pick<Fragment, "text" | "level" | "nullable" | "power">;
+
+/**
+ * The most terms a repeated unit may have. It keeps {@link condense} linear in
+ * the length of a sequence, and a longer unit is rare.
+ */
+const LONGEST_UNIT = 8;
+
+/**
+ * Fold what repeats in a sequence into exact counts: `[0-9][0-9][0-9][0-9]` is
+ * written `[0-9]{4}`. This is only about the text. The parser never reads a
+ * pattern, so an AST keeps every item of the sequence.
+ *
+ * `x{n}` matches what `n` copies of `x` do, in the same order of preference. A
+ * run is folded only when that is shorter, and never when the unit can match
+ * the empty string: the definition-time checks keep such a quantifier out of
+ * every pattern, so nothing has to reason about an iteration that matches
+ * nothing.
+ *
+ * Shorter units fold first, so a longer one is found among terms already
+ * folded: `[0-9]{2}(?::[0-9]{2}){2}`.
+ */
+function condense(parts: readonly Term[]): readonly Term[] {
+  let terms = addCounts(parts);
+  for (
+    let size = 2;
+    size <= LONGEST_UNIT && size * 2 <= terms.length;
+    size += 1
+  )
+    terms = foldUnits(terms, size);
+  return terms;
+}
+
+/**
+ * Write neighbours with the same operand once, with their counts added up. The
+ * counts may come from different rules: a four-digit year next to a two-digit
+ * month is `[0-9]{6}`.
+ */
+function addCounts(parts: readonly Term[]): readonly Term[] {
+  const terms: Term[] = [];
+  for (let from = 0, to = 0; from < parts.length; from = to) {
+    const head = parts[from];
+    if (head === undefined) break;
+    const { base } = powerOf(head);
+    let count = 0;
+    let length = 0;
+    for (; to < parts.length; to += 1) {
+      const part = parts[to];
+      if (part === undefined) break;
+      const power = powerOf(part);
+      if (!same(power.base, base)) break;
+      count += power.count;
+      length += written(part).length;
+    }
+    const folded = raise(base, count);
+    if (to > from + 1 && !head.nullable && folded.text.length < length)
+      terms.push(folded);
+    else copy(parts, from, to, terms);
+  }
+  return terms;
+}
+
+/**
+ * Fold every run of a unit of `size` terms. A run usually holds its unit in
+ * several rotations, as `1.2.3` holds both `1.` and `.2` twice, all equally
+ * short. The last one is taken, so that a separator leads its unit:
+ * `x(?:\.x){2}`.
+ *
+ * Every rotation is as long and as nullable as the others, so a run that is not
+ * worth folding from its first term is not from any later one, and is skipped
+ * whole. That keeps the scan linear.
+ */
+function foldUnits(terms: readonly Term[], size: number): readonly Term[] {
+  const folded: Term[] = [];
+  for (let from = 0; from < terms.length;) {
+    let run = 0;
+    while (repeats(terms[from + run], terms[from + run + size])) run += 1;
+    const copies = Math.floor(run / size) + 1;
+    const start = from + (run % size);
+    const unit = copies > 1 ? terms.slice(start, start + size) : [];
+    const text = unit.map(written).join("");
+    const power = raise(group(text), copies);
+    if (
+      power.text.length < text.length * copies
+      && !unit.every((term) => term.nullable)
+    ) {
+      copy(terms, from, start, folded);
+      folded.push(power);
+      from = start + size * copies;
+    } else {
+      copy(terms, from, from + run + 1, folded);
+      from += run + 1;
+    }
+  }
+  return folded;
+}
+
+function repeats(term: Term | undefined, later: Term | undefined): boolean {
+  return (
+    term !== undefined && later !== undefined && same(term.text, later.text)
+  );
+}
+
+/**
+ * Whether two texts are equal, by length first. Nested sequences compare a text
+ * that grows at every level, and reading it each time would be quadratic in the
+ * depth.
+ */
+function same(left: string, right: string): boolean {
+  return left.length === right.length && left === right;
+}
+
+/**
+ * Append a slice of `terms` one by one: spread into one call, a long sequence
+ * would overflow the stack.
+ */
+function copy(
+  terms: readonly Term[],
+  from: number,
+  to: number,
+  into: Term[],
+): void {
+  for (let index = from; index < to; index += 1) {
+    const term = terms[index];
+    if (term !== undefined) into.push(term);
+  }
+}
+
+function powerOf(term: Term): Power {
+  return term.power ?? { base: operand(term), count: 1 };
+}
+
+/**
+ * An operand that cannot match the empty string, matched exactly `count` times.
+ */
+function raise(base: string, count: number): Term {
+  return {
+    text: base + quantifier(count, count),
+    level: QUANTIFIED,
+    nullable: false,
+    power: { base, count },
+  };
+}
+
+/**
+ * A term's text as it stands among others in a sequence.
+ */
+function written(term: Term): string {
+  return term.level === ALTERNATION ? group(term.text) : term.text;
+}
+
+/**
+ * A term's text as a quantifier can follow it.
+ */
+function operand(term: Term): string {
+  return term.level === ATOM ? term.text : group(term.text);
 }
 
 /**
@@ -246,6 +432,7 @@ function either(alternatives: readonly Fragment[]): Fragment {
         text: alternatives.map((part) => part.text).join("|"),
         level: ALTERNATION,
         set: undefined,
+        nullable: alternatives.some((part) => part.nullable),
         node: {
           kind: "alternation",
           alternatives: alternatives.map((part) => part.node),
@@ -294,11 +481,13 @@ function quantify(
   max: number | undefined,
 ): Fragment {
   if (body.level === EMPTY) return NOTHING;
-  const operand = body.level === ATOM ? body.text : group(body.text);
+  const base = operand(body);
   return {
-    text: operand + quantifier(min, max),
+    text: base + quantifier(min, max),
     level: QUANTIFIED,
     set: undefined,
+    nullable: min === 0 || body.nullable,
+    ...(min === max ? { power: { base, count: min } } : {}),
     node: { kind: "repeat", body: body.node, min, max },
   };
 }
@@ -338,7 +527,13 @@ function characterClass(ranges: CodePointSet): Fragment {
   const node: Regex = { kind: "class", set: merged };
   const [only] = merged;
   if (merged.length === 1 && only !== undefined && only[0] === only[1]) {
-    return { text: escapeOutside(only[0]), level: ATOM, set: merged, node };
+    return {
+      text: escapeOutside(only[0]),
+      level: ATOM,
+      set: merged,
+      nullable: false,
+      node,
+    };
   }
   const missing = complement(merged);
   const positive = `[${members(merged)}]`;
@@ -346,7 +541,7 @@ function characterClass(ranges: CodePointSet): Fragment {
   const text = negatedFirst(merged, missing, positive, negated)
     ? negated
     : positive;
-  return { text, level: ATOM, set: merged, node };
+  return { text, level: ATOM, set: merged, nullable: false, node };
 }
 
 function members(set: CodePointSet): string {

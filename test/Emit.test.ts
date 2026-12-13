@@ -1,3 +1,4 @@
+import { emit } from "#internal/Emit";
 import {
   AsterError,
   either,
@@ -254,6 +255,154 @@ describe("pattern shape", () => {
     expect(Object.isFrozen(args)).toBe(true);
     expect(Array.isArray(args)).toBe(true);
     expect(JSON.parse(JSON.stringify(args))).toStrictEqual([...args]);
+  });
+});
+
+/**
+ * Runs are folded into exact counts in the text alone: the grammar still says
+ * `sequence`, so nothing here changes an AST.
+ */
+describe("repeated runs", () => {
+  const runs = grammar()
+    .define("digit", () => range("0", "9"))
+    .define("numeral", () => range("0", "9"))
+    .define("year", ({ digit }) => sequence([digit, digit, digit, digit]))
+    .define("month", ({ digit }) => sequence([digit, digit]))
+    .define("date", ({ year, month }) => sequence([year, literal("-"), month]))
+    .define("number", ({ digit }) =>
+      either(literal("0"), sequence([range("1", "9"), zeroOrMore(digit)])),
+    )
+    .define("version", ({ number, digit }) =>
+      sequence([
+        number,
+        literal("."),
+        number,
+        literal("."),
+        number,
+        optional(
+          sequence([literal("-"), oneOrMore(union(digit, range("a", "z")))]),
+        ),
+      ]),
+    )
+    .define("compact", ({ year, month }) => sequence([year, month, month]))
+    .define("added", ({ digit }) =>
+      sequence([digit, repeat(digit, 3), repeat(digit, { min: 1, max: 2 })]),
+    )
+    .define("addedGroups", () =>
+      sequence([literal("ab"), repeat(literal("ab"), 2), literal("ab")]),
+    )
+    .define("mixedRules", ({ digit, numeral }) => sequence([digit, numeral]))
+    .define("time", ({ month }) =>
+      sequence([month, literal(":"), month, literal(":"), month]),
+    )
+    .define("trailing", ({ month }) =>
+      sequence([month, literal(":"), month, literal(":"), literal("z")]),
+    )
+    .define("surrounded", ({ time }) =>
+      sequence([literal("<"), time, literal(">")]),
+    )
+    .define("three", () => sequence([literal("a"), literal("a"), literal("a")]))
+    .define("five", () =>
+      sequence(Array.from({ length: 5 }, () => literal("a"))),
+    )
+    .define("pairs", () =>
+      sequence([literal("a"), literal("b"), literal("a"), literal("b")]),
+    )
+    .define("choices", () =>
+      sequence(
+        Array.from({ length: 3 }, () => either(literal("cat"), literal("dog"))),
+      ),
+    )
+    .define("counted", ({ month }) => repeat(month, { min: 1, max: 3 }))
+    .define("maybes", () =>
+      sequence(Array.from({ length: 4 }, () => optional(literal("word")))),
+    )
+    .define("maybePairs", () =>
+      sequence(
+        Array.from({ length: 6 }, (_, index) =>
+          optional(literal(index % 2 === 0 ? "cat" : "dog")),
+        ),
+      ),
+    )
+    .define("orNothing", () =>
+      sequence(
+        Array.from({ length: 4 }, () => either(literal("word"), literal(""))),
+      ),
+    )
+    .compose();
+
+  const cases: readonly (readonly [RuleNames<typeof runs>, string])[] = [
+    ["year", "^[0-9]{4}$"],
+    ["date", "^[0-9]{4}-[0-9]{2}$"],
+    /** The last rotation is taken, so a separator leads its unit. */
+    [
+      "version",
+      "^(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){2}(?:-[0-9a-z]+)?$",
+    ],
+    /** Counts of one operand add up, across rules and written repetitions. */
+    ["compact", "^[0-9]{8}$"],
+    ["added", "^[0-9]{4}[0-9]{1,2}$"],
+    ["addedGroups", "^(?:ab){4}$"],
+    ["mixedRules", "^[0-9]{2}$"],
+    /** Shorter units fold first, so a longer one is made of folded terms. */
+    ["time", "^[0-9]{2}(?::[0-9]{2}){2}$"],
+    ["trailing", "^(?:[0-9]{2}:){2}z$"],
+    ["surrounded", "^<[0-9]{2}(?::[0-9]{2}){2}>$"],
+    /** Only when it is shorter. */
+    ["three", "^aaa$"],
+    ["five", "^a{5}$"],
+    ["pairs", "^abab$"],
+    ["choices", "^(?:cat|dog){3}$"],
+    /** A fold is quantified as a group, never as `[0-9]{2}{1,3}`. */
+    ["counted", "^(?:[0-9]{2}){1,3}$"],
+    /** Never a unit that can match the empty string. */
+    ["maybes", "^(?:word)?(?:word)?(?:word)?(?:word)?$"],
+    ["maybePairs", "^(?:cat)?(?:dog)?(?:cat)?(?:dog)?(?:cat)?(?:dog)?$"],
+    ["orNothing", "^(?:word|)(?:word|)(?:word|)(?:word|)$"],
+  ];
+
+  test.each(cases)("%s → %s", ({ row: [rule, expected] }) => {
+    const source = initialize({ allowedComplexity: "exponential" }).toPattern(
+      runs.rules[rule],
+    );
+    expect(source).toBe(expected);
+    for (const flags of ["u", "v"]) new RegExp(source, flags);
+  });
+
+  test("the structure the analysis reads names every copy's rule", () => {
+    const { node } = emit(runs, "mixedRules");
+    const body = attest.definitely(
+      node.kind === "rule" && node.body.kind === "concat"
+        ? node.body
+        : undefined,
+      "a rule holding a concat",
+    );
+    expect(
+      body.parts.map((part) => (part.kind === "rule" ? part.name : part.kind)),
+    ).toEqual(["digit", "numeral"]);
+  });
+
+  /**
+   * Folding scans a sequence a fixed number of times, so a long one is no
+   * slower per item, whether its run folds or is skipped for being nullable.
+   */
+  test("a sequence of a hundred thousand items emits", () => {
+    const LENGTH = 100_000;
+    const flat = (item: (index: number) => Expr): string => {
+      const items = Array.from({ length: LENGTH }, (_, index) => item(index));
+      const composed = grammar()
+        .define("flat", () => sequence(items))
+        .compose();
+      return emit(composed, "flat").text;
+    };
+    expect(flat(() => literal("a"))).toBe(`a{${LENGTH}}`);
+    expect(flat((index) => literal(index % 2 === 0 ? "a" : "b"))).toBe(
+      `(?:ab){${LENGTH / 2}}`,
+    );
+    expect(flat(() => optional(literal("a")))).toBe("a?".repeat(LENGTH));
+    expect(
+      flat((index) => optional(literal(index % 2 === 0 ? "a" : "b"))),
+    ).toBe("a?b?".repeat(LENGTH / 2));
   });
 });
 

@@ -35,6 +35,11 @@ const AWKWARD = [
 const EXCEPTED = ["€", "𝄞", "\u{10FFFF}"];
 
 /**
+ * The most sequences of one random grammar that repeat their items.
+ */
+const RUNS = 2;
+
+/**
  * A random grammar as data, with its alphabet. It may break a definition-time
  * rule (most often a repetition of a nullable body); the caller checks it and
  * draws again. Built top-down with an explicit stack of holes to fill, like
@@ -50,6 +55,7 @@ export function randomGrammar(random: Random): {
 
   const rules: { name: string; body: Expr }[] = [];
   const characters: string[] = [];
+  let runs = 0;
   const count = random.int(1, 5);
   for (let index = 0; index < count; index += 1) {
     const names = rules.map(({ name }) => name);
@@ -102,10 +108,26 @@ export function randomGrammar(random: Random): {
           fill({ kind: "reference", name: random.pick(names) });
           break;
         case "sequence": {
-          const items: Expr[] = [];
-          for (let item = random.int(0, 3); item > 0; item -= 1)
-            items.push({ kind: "literal", value: "" });
-          items.forEach((_, at) => below((expr) => (items[at] = expr)));
+          /**
+           * Now and then its items over again, for the runs the emitter folds
+           * into a count. A copy is the same node, filled once for every place
+           * it stands. Copies of copies multiply, and both analyses take
+           * seconds on a pattern with a dozen loops in a row, so a grammar gets
+           * at most {@link RUNS} of them.
+           */
+          const unit = random.int(0, 3);
+          const copies =
+            runs < RUNS && random.chance(0.4) ? random.int(2, 3) : 1;
+          if (unit > 0 && copies > 1) runs += 1;
+          const items: Expr[] = Array.from({ length: unit * copies }, () => ({
+            kind: "literal",
+            value: "",
+          }));
+          for (let at = 0; at < unit; at += 1)
+            below((expr) => {
+              for (let copy = at; copy < items.length; copy += unit)
+                items[copy] = expr;
+            });
           fill({ kind: "sequence", items });
           break;
         }

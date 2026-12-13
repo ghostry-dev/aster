@@ -221,6 +221,20 @@ describe("children follow the rule's shape", () => {
     expect(parsed(parse("1")).children).toEqual([undefined, "1"]);
   });
 
+  test("a run the pattern folds is still one child per item", () => {
+    const composed = grammar()
+      .define("digit", () => range("0", "9"))
+      .compose("year", ({ digit }) => sequence([digit, digit, digit, digit]));
+    expect(toRegExp(composed).source).toBe("^[0-9]{4}$");
+    const { children } = parsed(toParser(composed)("2026"));
+    expect(children.map((child) => [child.rule, child.text])).toEqual([
+      ["digit", "2"],
+      ["digit", "0"],
+      ["digit", "2"],
+      ["digit", "6"],
+    ]);
+  });
+
   test("a repetition keeps every iteration, unlike a regex capture", () => {
     const composed = grammar()
       .define("word", () => either(literal("cat"), literal("dog")))

@@ -54,7 +54,7 @@ const date = grammar()
   .define("month", ({ digit }) => sequence([digit, digit]))
   .compose("date", ({ year, month }) => sequence([year, literal("-"), month]));
 
-toPattern(date); // "^[0-9][0-9][0-9][0-9]-[0-9][0-9]$"
+toPattern(date); // "^[0-9]{4}-[0-9]{2}$"
 toRegExp(date).test("2026-11"); // true
 
 type DateNode = AstOf<typeof date>;
@@ -75,7 +75,7 @@ if (!failed.ok) {
 }
 ```
 
-`.compose("date", …)` builds the grammar's entry rule from the rules before it, and every function reads that rule. Every other rule is a grammar of its own, entered there: `toPattern(date.rules.year)` is `"^[0-9][0-9][0-9][0-9]$"`.
+`.compose("date", …)` builds the grammar's entry rule from the rules before it, and every function reads that rule. Every other rule is a grammar of its own, entered there: `toPattern(date.rules.year)` is `"^[0-9]{4}$"`.
 
 The parser accepts exactly the strings the regex accepts, and where an input could be read more than one way, it returns the reading the regex would pick. Both take the same `anchored` option, so a parser can also find a match at the start or end of a longer string, or anywhere in it, still in linear time. Every loop iteration is kept, unlike a regex capture inside a loop. See the [docs site](https://docs.ghostry.dev/aster) for the full guide.
 
@@ -106,10 +106,10 @@ const version = grammar()
   );
 
 toPattern(version);
-// "^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9a-z]+)?$"
+// "^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[0-9a-z]+)?$"
 ```
 
-`number` is written once and used three times, where the regex repeats it in full. TypeScript checks every rule name, so a typo is a type error rather than a regex that quietly matches something else. Common classes such as `digit` and `hexDigit` come ready-made from `@ghostry/aster/ascii`, along with `caseless("urn:uuid:")` for text in either case, and Unicode `whitespace` (JS `\s`) from `@ghostry/aster/unicode`, `union` gives back the character a tag matched rather than which alternative it was, and `except` is a negated class: `except(literal('"'))` is `[^"]`. See [Defining grammars](https://docs.ghostry.dev/aster/guides/grammars).
+`number` is written once and used three times, where the regex has to spell it out twice. TypeScript checks every rule name, so a typo is a type error rather than a regex that quietly matches something else. Common classes such as `digit` and `hexDigit` come ready-made from `@ghostry/aster/ascii`, along with `caseless("urn:uuid:")` for text in either case, and Unicode `whitespace` (JS `\s`) from `@ghostry/aster/unicode`, `union` gives back the character a tag matched rather than which alternative it was, and `except` is a negated class: `except(literal('"'))` is `[^"]`. See [Defining grammars](https://docs.ghostry.dev/aster/guides/grammars).
 
 ## Common formats, ready-made
 

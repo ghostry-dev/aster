@@ -109,7 +109,7 @@ describe("uuids", () => {
   test("their patterns", () => {
     const hexDigits = (count: number) => `[0-9A-Fa-f]{${count}}`;
     expect(toPattern(formats.uuid)).toBe(
-      `^${hexDigits(8)}-${hexDigits(4)}-${hexDigits(4)}-${hexDigits(4)}-${hexDigits(12)}$`,
+      `^${hexDigits(8)}-(?:${hexDigits(4)}-){3}${hexDigits(12)}$`,
     );
     expect(toPattern(formats.uuidV4)).toBe(
       `^${hexDigits(8)}-${hexDigits(4)}-4${hexDigits(3)}-[89ABab]${hexDigits(3)}-${hexDigits(12)}$`,
@@ -118,7 +118,7 @@ describe("uuids", () => {
       "^00000000-0000-0000-0000-000000000000$",
     );
     expect(toPattern(formats.maxUuid)).toBe(
-      "^[Ff]{8}-[Ff]{4}-[Ff]{4}-[Ff]{4}-[Ff]{12}$",
+      "^[Ff]{8}-(?:[Ff]{4}-){3}[Ff]{12}$",
     );
   });
 });

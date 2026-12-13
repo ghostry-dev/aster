@@ -246,7 +246,7 @@ describe("caseless", () => {
   test("its pattern is one class per letter", () => {
     const composed = alone(ascii.caseless("urn:uuid:"));
     expect(toPattern(composed.rules.class)).toBe(
-      "^[Uu][Rr][Nn]:[Uu][Uu][Ii][Dd]:$",
+      "^[Uu][Rr][Nn]:[Uu]{2}[Ii][Dd]:$",
     );
     expect(analyze(composed.rules.class)).toEqual({ complexity: "linear" });
   });

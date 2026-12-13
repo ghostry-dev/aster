@@ -70,10 +70,8 @@ describe("ipv4", () => {
   });
 
   test("its pattern", () => {
-    const octet = "(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])";
-    expect(toPattern(formats.ipv4)).toBe(
-      `^${octet}\\.${octet}\\.${octet}\\.${octet}$`,
-    );
+    const octet = "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])";
+    expect(toPattern(formats.ipv4)).toBe(`^${octet}(?:\\.${octet}){3}$`);
   });
 });
 
