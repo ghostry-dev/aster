@@ -1,6 +1,5 @@
 import {
   complement,
-  contains,
   intersect,
   merge,
   type CodePointSet,
@@ -580,12 +579,15 @@ function exactly(
     const at = queue[index] ?? 0;
     const state = Math.floor(at / looks);
     const look = at % looks;
+    /**
+     * Each move leads to its own look-ahead, so no edge comes up twice.
+     */
     const out: number[] = [];
     for (const move of lookahead.moves(look, automaton.set(state)))
       for (const target of next(state, move.look).keys()) {
         budget.spend();
         const to = node(target, move.look);
-        if (!out.includes(to)) out.push(to);
+        out.push(to);
         if (parent.has(to)) continue;
         parent.set(to, { from: at, char: move.char });
         queue.push(to);
@@ -608,7 +610,7 @@ function exactly(
     edges: (at) => edges.get(at) ?? [],
     reverse: (at) => reverse.get(at) ?? [],
     isChar: () => true,
-    spend: () => budget.spend(),
+    spend: (steps) => budget.spend(steps),
   };
   const { order, component } = components(edges.keys(), space.edges);
   const loops = order.map((members) => {
@@ -666,9 +668,10 @@ interface Space {
   reverse(node: number): readonly number[];
   isChar(node: number): boolean;
   /**
-   * Called once per product step, so the exact search stays within its budget.
+   * Called as the searches do their work, with how many steps it took, so the
+   * exact search stays within its budget.
    */
-  spend(): void;
+  spend(steps?: number): void;
 }
 
 interface Move {
@@ -737,6 +740,16 @@ function report(
  */
 class OverBudget extends Error {}
 
+/**
+ * How much smaller work makes up one step. A step is one node of a product
+ * search, one edge it takes, or one look-ahead worked out, and each of those
+ * costs about the same. Working out a look-ahead also grows with the pattern,
+ * so what it takes past that counts too: the states it walks back over, and the
+ * words of the sets it combines.
+ */
+const STATES_PER_STEP = 8;
+const WORDS_PER_STEP = 32;
+
 class Budget {
   #left: number;
 
@@ -744,10 +757,43 @@ class Budget {
     this.#left = steps;
   }
 
-  spend(): void {
-    this.#left -= 1;
+  spend(steps = 1): void {
+    this.#left -= steps;
     if (this.#left < 0) throw new OverBudget();
   }
+}
+
+/**
+ * A set of an automaton's states, one bit each.
+ */
+type Bits = Uint32Array;
+
+function bits(states: number): Bits {
+  return new Uint32Array(Math.ceil(states / 32));
+}
+
+function add(set: Bits, state: number): void {
+  set[state >>> 5] = (set[state >>> 5] ?? 0) | (1 << (state & 31));
+}
+
+function has(set: Bits, state: number): boolean {
+  return ((set[state >>> 5] ?? 0) & (1 << (state & 31))) !== 0;
+}
+
+function* indices(set: Bits): Generator<number> {
+  for (let at = 0; at < set.length; at += 1)
+    for (let word = set[at] ?? 0; word !== 0; word &= word - 1)
+      yield at * 32 + 31 - Math.clz32(word & -word);
+}
+
+/**
+ * A set as a string, equal for equal sets, to key a map: two code units a word.
+ */
+function text(set: Bits): string {
+  let out = "";
+  for (const word of set)
+    out += String.fromCharCode(word & 0xffff, word >>> 16);
+  return out;
 }
 
 /**
@@ -776,7 +822,11 @@ class Budget {
 class Lookahead {
   readonly #automaton: Automaton;
   readonly #atoms: readonly (readonly [number, number])[];
-  readonly #members: ReadonlySet<number>[] = [];
+  /**
+   * The states in each look-ahead, as {@link Bits}: a pattern with a thousand
+   * states can have hundreds in every one of a million look-aheads.
+   */
+  readonly #members: Bits[] = [];
   /**
    * Whether the input from there starts with a lone low surrogate.
    */
@@ -797,37 +847,49 @@ class Lookahead {
     const { cut, surrogates } = atoms(automaton);
     this.#atoms = cut;
     const { accept } = automaton;
+    const { length } = automaton.states;
+    /**
+     * The `char` states that accept each atom.
+     */
+    const accepting = cut.map(() => bits(length));
+    automaton.states.forEach((_, state) => {
+      for (const atom of this.#within(automaton.set(state))) {
+        const mask = accepting[atom];
+        if (mask !== undefined) add(mask, state);
+        budget.spend(1 / STATES_PER_STEP);
+      }
+    });
     const ids = new Map<string, number>();
     const intern = (
-      members: readonly number[],
+      members: Bits,
       low: boolean,
       parent: { readonly from: number; readonly char: number } | null,
     ): number => {
-      const key = `${low ? "low:" : ""}${members.join(",")}`;
+      const key = `${low ? "low:" : ""}${text(members)}`;
       const known = ids.get(key);
       if (known !== undefined) return known;
       budget.spend();
       const id = this.#members.length;
       ids.set(key, id);
-      this.#members.push(new Set(members));
+      this.#members.push(members);
       this.#low.push(low);
       this.#back.push(new Map());
       this.#parent.push(parent);
       return id;
     };
-    intern([accept], false, null);
+    const end = bits(length);
+    add(end, accept);
+    intern(end, false, null);
     for (let look = 0; look < this.#members.length; look += 1) {
-      const before = this.#before(this.#members[look] ?? new Set());
+      const before = this.#before(this.#members[look] ?? bits(length), budget);
       const afterLow = this.#low[look] ?? false;
       this.#atoms.forEach((atom, index) => {
-        budget.spend();
+        budget.spend(1 + before.length / WORDS_PER_STEP);
         const [from] = atom;
         if (surrogates && afterLow && from >= 0xd800 && from <= 0xdbff) return;
-        const members = before.filter((state) =>
-          contains(automaton.set(state), atom[0]),
-        );
-        if (!anchoredEnd) members.push(accept);
-        members.sort((x, y) => x - y);
+        const mask = accepting[index];
+        const members = before.map((word, at) => word & (mask?.[at] ?? 0));
+        if (!anchoredEnd) add(members, accept);
         const step = { from: look, char: representative([atom]) };
         const to = intern(
           members,
@@ -858,27 +920,29 @@ class Lookahead {
   }
 
   succeeds(look: number, state: number): boolean {
-    return this.#members[look]?.has(state) ?? false;
+    const members = this.#members[look];
+    return members !== undefined && has(members, state);
   }
 
   /**
    * The `char` states whose ε-closure reaches a member: a backward walk over
    * ε-moves from the members, stopping at the `char` states it meets.
    */
-  #before(members: ReadonlySet<number>): number[] {
-    const out = new Set<number>();
-    const seen = new Set(members);
-    const queue = [...members];
+  #before(members: Bits, budget: Budget): Bits {
+    const out = bits(this.#automaton.states.length);
+    const seen = members.slice();
+    const queue = [...indices(members)];
     for (let index = 0; index < queue.length; index += 1) {
       for (const from of this.#automaton.reverse(queue[index] ?? 0)) {
-        if (this.#automaton.isChar(from)) out.add(from);
-        else if (!seen.has(from)) {
-          seen.add(from);
+        if (this.#automaton.isChar(from)) add(out, from);
+        else if (!has(seen, from)) {
+          add(seen, from);
           queue.push(from);
         }
       }
     }
-    return [...out];
+    budget.spend(queue.length / STATES_PER_STEP);
+    return out;
   }
 
   moves(look: number, set: CodePointSet): readonly Move[] {
@@ -1294,6 +1358,26 @@ function tuples(first: number, second: number, third = 1): Tuples {
 }
 
 /**
+ * Where one copy in a product search can be after a step from `state` into
+ * look-ahead `look`, as `indexOf` numbers the nodes the copy is confined to.
+ */
+function landings(
+  state: number,
+  look: number,
+  indexOf: (node: number) => number | undefined,
+  space: Space,
+): number[] {
+  const out: number[] = [];
+  const targets = space.next(state, look);
+  space.spend(targets.size / STATES_PER_STEP);
+  for (const target of targets.keys()) {
+    const index = indexOf(target * space.looks + look);
+    if (index !== undefined) out.push(index);
+  }
+  return out;
+}
+
+/**
  * Exponential ambiguity inside one loop. In the product of the loop with
  * itself, two distinct paths `q → q` on one word are a cycle through a diagonal
  * node `(q, q)` that either leaves the diagonal or takes a step two ε-paths
@@ -1308,6 +1392,11 @@ function exponential(
   const { automaton, looks } = space;
   const index = new Map(members.map((member, at) => [member, at]));
   const packed = tuples(members.length, members.length);
+  const at = (node: number): number | undefined => index.get(node);
+  const twice = (from: number, to: number, look: number): boolean => {
+    const target = Math.floor((members[to] ?? 0) / looks);
+    return (space.next(from, look).get(target) ?? 0) > 1;
+  };
   const nodes = (product: number): [number, number] => [
     members[packed.first(product)] ?? 0,
     members[packed.second(product)] ?? 0,
@@ -1330,20 +1419,18 @@ function exponential(
     const both = intersect(automaton.set(a), automaton.set(b));
     if (both.length === 0) return [];
     const out = [];
-    for (const move of space.moves(u % looks, both))
-      for (const [t1, m1] of space.next(a, move.look)) {
-        const i = index.get(t1 * looks + move.look);
-        if (i === undefined) continue;
-        for (const t2 of space.next(b, move.look).keys()) {
-          const j = index.get(t2 * looks + move.look);
-          if (j === undefined) continue;
+    for (const move of space.moves(u % looks, both)) {
+      const left = landings(a, move.look, at, space);
+      const right = landings(b, move.look, at, space);
+      for (const i of left)
+        for (const j of right)
           out.push({
             to: packed.key(i, j),
             char: move.char,
-            double: u === v && t1 === t2 && m1 > 1,
+            double: u === v && i === j && twice(a, i, move.look),
           });
-        }
-      }
+    }
+    space.spend(out.length);
     return out;
   };
   const diagonal = (product: number): boolean =>
@@ -1407,6 +1494,13 @@ function exponential(
 }
 
 /**
+ * How many nodes {@link polynomial} keeps at once of those that reach a loop,
+ * tens of megabytes of them. An exact search on the default budget never finds
+ * more, so it walks back from each loop once.
+ */
+const HELD = 1_000_000;
+
+/**
  * Polynomial ambiguity between loops, and its degree: the longest chain of IDA
  * links, each from a loop to one it reaches, in the order the automaton can
  * pass through them.
@@ -1424,12 +1518,48 @@ function polynomial(
   component: ReadonlyMap<number, number>,
   space: Space,
 ): (Pump & { readonly links: number }) | undefined {
+  const { looks } = space;
   /**
    * `best[c]`: the most links in a chain starting at component `c` or after it,
    * with the pump of its first link. Components are in reverse topological
    * order, so every successor is resolved first.
    */
   const best: { links: number; first: Pump | undefined }[] = [];
+  /**
+   * The loops resolved so far that have a node at each look-ahead, in order.
+   *
+   * A link's copies all read one input, so it needs a look-ahead both loops
+   * have, where the first two copies part. With a look-ahead of any size, few
+   * pairs of loops share one, and finding what lies between two loops walks the
+   * graph, so only the pairs that could be linked are tried.
+   */
+  const sharing = new Map<number, number[]>();
+  const linksFrom = (c: number): number => best[c]?.links ?? 0;
+
+  /**
+   * The nodes that reach loop `d`, kept for the other loops that try it, up to
+   * {@link HELD}: for every loop, they can be as many as the loops times the
+   * nodes.
+   */
+  const reached = new Map<number, ReadonlySet<number>>();
+  let held = 0;
+  const reaching = (d: number): ReadonlySet<number> => {
+    const known = reached.get(d);
+    if (known !== undefined) return known;
+    const nodes = new Set(
+      explore(loops[d] ?? [], (at) => {
+        space.spend();
+        return space.reverse(at);
+      }),
+    );
+    if (held + nodes.size > HELD) {
+      reached.clear();
+      held = 0;
+    }
+    reached.set(d, nodes);
+    held += nodes.size;
+    return nodes;
+  };
 
   for (let c = 0; c < order.length; c += 1) {
     const members = order[c] ?? [];
@@ -1445,17 +1575,33 @@ function polynomial(
       }
     const loop = loops[c] ?? [];
     if (loop.length > 0) {
-      const forward = new Set(explore(members, (at) => space.edges(at)));
-      for (let d = 0; d < c; d += 1) {
-        const result = best[d];
-        const target = loops[d] ?? [];
-        if (target.length === 0 || result === undefined) continue;
-        if (result.links + 1 <= links) continue;
-        if (!target.some((at) => forward.has(at))) continue;
-        const link = idaLink(loop, target, forward, space);
+      const own = new Set(loop);
+      const parting = new Set(
+        loop
+          .filter((at) => parts(at, own, undefined, space))
+          .map((at) => at % looks),
+      );
+      /**
+       * The longest chain first, so the first link found is the one to keep.
+       */
+      const shared = [...parting].flatMap((look) => sharing.get(look) ?? []);
+      space.spend(shared.length / STATES_PER_STEP);
+      const targets = [...new Set(shared)]
+        .filter((d) => linksFrom(d) + 1 > links)
+        .sort((x, y) => linksFrom(y) - linksFrom(x) || x - y);
+      for (const d of targets) {
+        const before = reaching(d);
+        if (!loop.some((at) => before.has(at))) continue;
+        const link = idaLink(loop, loops[d] ?? [], before, space);
         if (link === undefined) continue;
-        links = result.links + 1;
+        links = linksFrom(d) + 1;
         first = link;
+        break;
+      }
+      for (const look of new Set(loop.map((at) => at % looks))) {
+        const list = sharing.get(look);
+        if (list === undefined) sharing.set(look, [c]);
+        else list.push(c);
       }
     }
     best.push({ links, first });
@@ -1468,24 +1614,64 @@ function polynomial(
 }
 
 /**
- * Search for an IDA link from loop `from` to loop `to`, given the nodes
- * reachable from `from`.
+ * Whether two copies at `at` can part on one step, one of them staying in
+ * `loop` and the other going anywhere else in `within`, or anywhere at all
+ * without it.
+ *
+ * Only a start where a link's first two copies part on the first step needs
+ * trying: rotate any witness to begin where they part, and it is still a
+ * witness, from that node, with the third copy wherever it was then.
+ */
+function parts(
+  at: number,
+  loop: { has(node: number): boolean },
+  within: { has(node: number): boolean } | undefined,
+  space: Space,
+): boolean {
+  const { automaton, looks } = space;
+  const state = Math.floor(at / looks);
+  for (const move of space.moves(at % looks, automaton.set(state))) {
+    let stays = false;
+    let targets = 0;
+    for (const target of space.next(state, move.look).keys()) {
+      const to = target * looks + move.look;
+      const inside = loop.has(to);
+      if (inside) stays = true;
+      if (inside || within === undefined || within.has(to)) targets += 1;
+      if (stays && targets > 1) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Search for an IDA link from loop `from` to loop `to`, given the nodes that
+ * reach `to`, which `from` is among.
  */
 function idaLink(
   from: readonly number[],
   to: readonly number[],
-  forward: ReadonlySet<number>,
+  before: ReadonlySet<number>,
   space: Space,
 ): Pump | undefined {
   const { automaton, looks } = space;
-  const backward = new Set(explore(to, (at) => space.reverse(at)));
-  const between = [...forward].filter(
-    (at) => backward.has(at) && space.isChar(at),
-  );
+  space.spend((from.length + to.length) / STATES_PER_STEP);
   const first = new Map(from.map((node, at) => [node, at]));
-  const second = new Map(between.map((node, at) => [node, at]));
   const third = new Map(to.map((node, at) => [node, at]));
-  const packed = tuples(from.length, between.length, to.length);
+  /**
+   * The nodes the second copy has been at, numbered as it meets them: there can
+   * be far more between the loops than the search visits.
+   */
+  const between: number[] = [];
+  const met = new Map<number, number>();
+  const second = (node: number): number | undefined => {
+    if (!before.has(node)) return undefined;
+    const known = met.get(node);
+    if (known !== undefined) return known;
+    met.set(node, between.length);
+    return between.push(node) - 1;
+  };
+  const packed = tuples(from.length, before.size, to.length);
   const nodes = (product: number): [number, number, number] => [
     from[packed.first(product)] ?? 0,
     between[packed.second(product)] ?? 0,
@@ -1505,57 +1691,34 @@ function idaLink(
     );
     if (all.length === 0) return [];
     const out = [];
-    for (const move of space.moves(u % looks, all))
-      for (const x2 of space.next(x, move.look).keys()) {
-        const i = first.get(x2 * looks + move.look);
-        if (i === undefined) continue;
-        for (const y2 of space.next(y, move.look).keys()) {
-          const j = second.get(y2 * looks + move.look);
-          if (j === undefined) continue;
-          for (const z2 of space.next(z, move.look).keys()) {
-            const k = third.get(z2 * looks + move.look);
-            if (k !== undefined)
-              out.push({ to: packed.key(i, j, k), char: move.char });
-          }
-        }
-      }
+    for (const move of space.moves(u % looks, all)) {
+      const firsts = landings(x, move.look, (at) => first.get(at), space);
+      const seconds = landings(y, move.look, second, space);
+      const thirds = landings(z, move.look, (at) => third.get(at), space);
+      for (const i of firsts)
+        for (const j of seconds)
+          for (const k of thirds)
+            out.push({ to: packed.key(i, j, k), char: move.char });
+    }
+    space.spend(out.length);
     return out;
   };
 
   /**
-   * Only a start where the first two copies part on the first step needs
-   * trying: rotate any witness to begin where they part, and it is still a
-   * witness, from that node, with the third copy wherever it was then. All
-   * three copies read one input, so the first and third start with one
+   * All three copies read one input, so the first and third start with one
    * look-ahead.
    */
-  const parts = (p: number): boolean => {
-    for (const move of space.moves(
-      p % looks,
-      automaton.set(Math.floor(p / looks)),
-    )) {
-      let stay: number | undefined;
-      let leave: number | undefined;
-      for (const target of space
-        .next(Math.floor(p / looks), move.look)
-        .keys()) {
-        const at = target * looks + move.look;
-        if (first.has(at)) stay ??= at;
-        if (second.has(at)) {
-          if (leave === undefined || leave === stay) leave = at;
-        }
-      }
-      if (stay !== undefined && leave !== undefined && stay !== leave)
-        return true;
-    }
-    return false;
-  };
-  for (const p of from.filter(parts))
-    for (const q of to) {
-      if (q % looks !== p % looks) continue;
+  const starts = new Map<number, number[]>();
+  for (const q of to) {
+    const list = starts.get(q % looks);
+    if (list === undefined) starts.set(q % looks, [q]);
+    else list.push(q);
+  }
+  for (const p of from.filter((at) => parts(at, first, before, space)))
+    for (const q of starts.get(p % looks) ?? []) {
       const i = first.get(p);
-      const j = second.get(p);
-      const jq = second.get(q);
+      const j = second(p);
+      const jq = second(q);
       const k = third.get(q);
       if (
         i === undefined

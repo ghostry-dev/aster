@@ -152,6 +152,16 @@ describe("every export", () => {
     },
     10_000,
   );
+
+  /**
+   * Only the exact pass can tell, and it takes over half the default budget.
+   * Past the budget, `toRegExp` would refuse this.
+   */
+  test("uri is linear as a sticky run pinned at the end", () => {
+    const options = { anchored: "end", sticky: true } as const;
+    expect(verdict(analyze(formats.uri, options))).toBe("linear");
+    expect(toRegExp(formats.uri, options).flags).toBe("vy");
+  });
 });
 
 describe("including formats", () => {

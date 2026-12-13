@@ -19,7 +19,7 @@ import type {
  * The default `analysisBudget`, from measurements on the realistic grammar and
  * the fuzzer's random grammars (see AGENTS.md).
  */
-const DEFAULT_BUDGET = 1_000_000;
+const DEFAULT_BUDGET = 2_000_000;
 
 /**
  * The flags a pattern is compiled with: `v`, with `g` for a global regex and

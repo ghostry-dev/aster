@@ -111,9 +111,9 @@ export function randomGrammar(random: Random): {
           /**
            * Now and then its items over again, for the runs the emitter folds
            * into a count. A copy is the same node, filled once for every place
-           * it stands. Copies of copies multiply, and both analyses take
-           * seconds on a pattern with a dozen loops in a row, so a grammar gets
-           * at most {@link RUNS} of them.
+           * it stands. Copies of copies multiply, and recheck takes seconds on
+           * a pattern with a dozen loops in a row, so a grammar gets at most
+           * {@link RUNS} of them.
            */
           const unit = random.int(0, 3);
           const copies =

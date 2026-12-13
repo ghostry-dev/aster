@@ -795,8 +795,9 @@ export interface Config {
    * of the pattern, as for `(?:a[ab]{20}a|a|b)*`, where what succeeds depends
    * on which of the next 20 characters are `a`. Past the budget that pass's
    * finding stands, with `exact: false`, which may over-report but never misses
-   * a slow pattern. Defaults to 1,000,000, about half a second when it runs
-   * out. `0` skips the exact pass, and `Infinity` never falls back.
+   * a slow pattern. Defaults to 2,000,000, which takes half a second to a
+   * second to run out. `0` skips the exact pass, and `Infinity` never falls
+   * back.
    */
   readonly analysisBudget?: number;
 }

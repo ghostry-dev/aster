@@ -558,7 +558,7 @@ describe("allowedComplexity", () => {
 /**
  * `(?:a[ab]{n}a|a|b)*`: whether a state inside the counter succeeds depends on
  * which of the next `n` characters are `a`, so the look-ahead needs about 2ⁿ
- * states. Exact for `n = 10` takes about 10⁵ steps.
+ * states. Exact for `n = 10` takes about 420,000 steps.
  */
 const blowup = (n: number) =>
   grammar()
@@ -567,7 +567,96 @@ const blowup = (n: number) =>
     )
     .compose();
 
+/**
+ * `[ab]{0,n}` before that loop. Any of its `n` states can succeed along with
+ * the loop, so every look-ahead holds hundreds of states.
+ */
+const crowded = (n: number) =>
+  grammar().compose("crowded", () =>
+    sequence([
+      repeat(either(a, b), { min: 0, max: n }),
+      zeroOrMore(either(sequence([a, repeat(either(a, b), 40), a]), a, b)),
+    ]),
+  );
+
+/**
+ * Three loops and an `either` to a unit, all overlapping the ones after them.
+ * Four units have about 1,600 look-aheads, and with them 960 loops in the graph
+ * the exact pass searches, few pairs of which can be linked.
+ */
+const crossing = (units: number) => {
+  const high = "\u{D83D}";
+  const step = [except(range("b", high)), zeroOrMore(range(".", high))];
+  const choice = either(
+    b,
+    literal("b."),
+    literal("abb"),
+    repeat(either(literal("a.a"), literal(`.${high}b`)), { min: 1, max: 3 }),
+    except(range("a", high)),
+    repeat(literal(`${high}.`), { min: 1, max: 2 }),
+    optional(range("a", high)),
+  );
+  return grammar().compose("crossing", () =>
+    sequence(
+      Array.from({ length: units }, () => [
+        ...step,
+        ...step,
+        ...step,
+        choice,
+      ]).flat(),
+    ),
+  );
+};
+
 describe("analysisBudget", () => {
+  /**
+   * Each of these takes ten seconds or more when the budget misses some of the
+   * work, and well under one when it counts all of it.
+   */
+  const bounded: ReadonlyArray<
+    readonly [
+      string,
+      ReturnType<typeof crowded> | ReturnType<typeof crossing>,
+      Anchored,
+      object,
+    ]
+  > = [
+    [
+      "hundreds of states in a look-ahead",
+      crowded(300),
+      true,
+      { complexity: "exponential", exact: false },
+    ],
+    [
+      "many loops in a row",
+      crossing(4),
+      "end",
+      { complexity: "polynomial", degree: 13 },
+    ],
+    ["many loops in a search", crossing(6), false, { complexity: "linear" }],
+  ];
+
+  test.each(bounded)(
+    "bounds the time %s take",
+    ({ row: [, grammar, anchored, finding] }) => {
+      const started = performance.now();
+      const found = analyze(grammar, { anchored });
+      expect(performance.now() - started).toBeLessThan(3_000);
+      expect(found).toMatchObject(finding);
+    },
+  );
+
+  test("many loops in a row are exact with enough budget, quickly", () => {
+    const unbounded = initialize({ analysisBudget: Infinity });
+    const started = performance.now();
+    expect(unbounded.analyze(crossing(4))).toMatchObject({
+      complexity: "polynomial",
+      degree: 12,
+      exact: true,
+    });
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
   test("past the default budget, the priority-free finding stands, quickly", () => {
     const started = performance.now();
     const found = analyze(blowup(16).rules.blowup);
@@ -583,7 +672,7 @@ describe("analysisBudget", () => {
   test("a larger budget makes the same finding exact", () => {
     const grammar = blowup(10);
     const small = initialize({ analysisBudget: 50_000 });
-    const large = initialize({ analysisBudget: 200_000 });
+    const large = initialize({ analysisBudget: 600_000 });
     expect(small.analyze(grammar.rules.blowup)).toMatchObject({ exact: false });
     expect(large.analyze(grammar.rules.blowup)).toMatchObject({ exact: true });
     expect(
