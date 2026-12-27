@@ -455,19 +455,23 @@ describe("agreement with recheck", () => {
     },
   );
 
-  test("the realistic grammar's shorter rules agree, however anchored", () => {
-    const results = realistic.definitions
-      .filter(({ name }) => toPattern(realistic.rules[name]).length < 200)
-      .flatMap(({ name }) =>
-        ([true, false, "start", "end"] as const).map((anchored) =>
-          compare(realistic, name, anchored),
-        ),
-      );
-    expect(results.filter(differs)).toEqual([]);
-    expect(
-      results.filter((result) => result !== undefined).length,
-    ).toBeGreaterThan(80);
-  });
+  /**
+   * One test per anchoring, since recheck takes most of a second on some of
+   * these rules, and all four anchorings together can outlast the default
+   * timeout on CI.
+   */
+  test.each([true, false, "start", "end"] as const)(
+    "anchored: %p, the realistic grammar's shorter rules agree",
+    ({ row }) => {
+      const results = realistic.definitions
+        .filter(({ name }) => toPattern(realistic.rules[name]).length < 200)
+        .map(({ name }) => compare(realistic, name, row));
+      expect(results.filter(differs)).toEqual([]);
+      expect(
+        results.filter((result) => result !== undefined).length,
+      ).toBeGreaterThan(20);
+    },
+  );
 
   test("without the exact pass, a search is at least as severe", () => {
     const sound = initialize({
