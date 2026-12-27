@@ -1,4 +1,5 @@
 import { emit } from "#internal/Emit";
+import { write } from "#internal/Text";
 import {
   AsterError,
   either,
@@ -329,6 +330,15 @@ describe("repeated runs", () => {
         Array.from({ length: 4 }, () => either(literal("word"), literal(""))),
       ),
     )
+    .define("spelledOut", () =>
+      sequence([..."abcdef"].map((character) => literal(character))),
+    )
+    .define("spelled", ({ spelledOut }) =>
+      sequence([literal("abcdef"), spelledOut, literal("abcdef")]),
+    )
+    .define("misspelled", ({ spelledOut }) =>
+      sequence([literal("abcdeg"), spelledOut, literal("abcdeg")]),
+    )
     .compose();
 
   const cases: readonly (readonly [RuleNames<typeof runs>, string])[] = [
@@ -359,6 +369,12 @@ describe("repeated runs", () => {
     ["maybes", "^(?:word)?(?:word)?(?:word)?(?:word)?$"],
     ["maybePairs", "^(?:cat)?(?:dog)?(?:cat)?(?:dog)?(?:cat)?(?:dog)?$"],
     ["orNothing", "^(?:word|)(?:word|)(?:word|)(?:word|)$"],
+    /**
+     * Texts are compared as text, whatever pieces they were built from: one
+     * literal and six in a row are the same unit.
+     */
+    ["spelled", "^(?:abcdef){3}$"],
+    ["misspelled", "^abcdegabcdefabcdeg$"],
   ];
 
   test.each(cases)("%s → %s", ({ row: [rule, expected] }) => {
@@ -393,7 +409,7 @@ describe("repeated runs", () => {
       const composed = grammar()
         .define("flat", () => sequence(items))
         .compose();
-      return emit(composed, "flat").text;
+      return write(emit(composed, "flat").text);
     };
     expect(flat(() => literal("a"))).toBe(`a{${LENGTH}}`);
     expect(flat((index) => literal(index % 2 === 0 ? "a" : "b"))).toBe(

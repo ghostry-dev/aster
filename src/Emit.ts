@@ -9,6 +9,7 @@ import {
 } from "./CodePoints.ts";
 import { AsterError } from "./Error.ts";
 import { escapeInside, escapeOutside } from "./Escape.ts";
+import { EMPTY_TEXT, join, same, textOf, write, type Text } from "./Text.ts";
 import type { Expr, GrammarData, PatternOptions } from "./Types.ts";
 import { fold } from "./Walk.ts";
 
@@ -76,7 +77,7 @@ export type Regex =
  * exact count, so that equal neighbours can add their counts up.
  */
 export interface Fragment {
-  readonly text: string;
+  readonly text: Text;
   readonly level: Level;
   readonly set: CodePointSet | undefined;
   readonly nullable: boolean;
@@ -89,12 +90,12 @@ export interface Fragment {
  * many times it is matched.
  */
 interface Power {
-  readonly base: string;
+  readonly base: Text;
   readonly count: number;
 }
 
 const NOTHING: Fragment = {
-  text: "",
+  text: EMPTY_TEXT,
   level: EMPTY,
   set: undefined,
   nullable: true,
@@ -138,9 +139,9 @@ export function anchors(anchored: PatternOptions["anchored"]): Anchors {
  */
 export function anchor(fragment: Fragment, { start, end }: Anchors): string {
   const { text, level } = fragment;
-  if (!start && !end) return text;
-  const body = level === ALTERNATION ? `(?:${text})` : text;
-  return `${start ? "^" : ""}${body}${end ? "$" : ""}`;
+  if (!start && !end) return write(text);
+  const body = level === ALTERNATION ? group(text) : text;
+  return `${start ? "^" : ""}${write(body)}${end ? "$" : ""}`;
 }
 
 /**
@@ -222,7 +223,7 @@ function literal(value: string): Fragment {
   if (only === undefined) return NOTHING;
   if (points.length === 1) return characterClass([[only, only]]);
   return {
-    text: points.map(escapeOutside).join(""),
+    text: textOf(points.map(escapeOutside).join("")),
     level: CONCAT,
     set: undefined,
     nullable: false,
@@ -246,7 +247,7 @@ function sequence(parts: readonly Fragment[]): Fragment {
   if (terms.length === 1 && only !== undefined)
     return { ...only, set: undefined, node };
   return {
-    text: terms.map(written).join(""),
+    text: join(terms.map(written)),
     level: CONCAT,
     set: undefined,
     nullable: terms.every((term) => term.nullable),
@@ -300,10 +301,10 @@ function addCounts(parts: readonly Term[]): readonly Term[] {
   for (let from = 0, to = 0; from < parts.length; from = to) {
     const head = parts[from];
     if (head === undefined) break;
-    const { base } = powerOf(head);
-    let count = 0;
-    let length = 0;
-    for (; to < parts.length; to += 1) {
+    const { base, count: own } = powerOf(head);
+    let count = own;
+    let length = written(head).length;
+    for (to = from + 1; to < parts.length; to += 1) {
       const part = parts[to];
       if (part === undefined) break;
       const power = powerOf(part);
@@ -311,10 +312,14 @@ function addCounts(parts: readonly Term[]): readonly Term[] {
       count += power.count;
       length += written(part).length;
     }
-    const folded = raise(base, count);
-    if (to > from + 1 && !head.nullable && folded.text.length < length)
-      terms.push(folded);
-    else copy(parts, from, to, terms);
+    if (to > from + 1 && !head.nullable) {
+      const folded = raise(base, count);
+      if (folded.text.length < length) {
+        terms.push(folded);
+        continue;
+      }
+    }
+    copy(parts, from, to, terms);
   }
   return terms;
 }
@@ -336,20 +341,22 @@ function foldUnits(terms: readonly Term[], size: number): readonly Term[] {
     while (repeats(terms[from + run], terms[from + run + size])) run += 1;
     const copies = Math.floor(run / size) + 1;
     const start = from + (run % size);
-    const unit = copies > 1 ? terms.slice(start, start + size) : [];
-    const text = unit.map(written).join("");
-    const power = raise(group(text), copies);
-    if (
-      power.text.length < text.length * copies
-      && !unit.every((term) => term.nullable)
-    ) {
-      copy(terms, from, start, folded);
-      folded.push(power);
-      from = start + size * copies;
-    } else {
-      copy(terms, from, from + run + 1, folded);
-      from += run + 1;
+    if (copies > 1) {
+      const unit = terms.slice(start, start + size);
+      const text = join(unit.map(written));
+      const power = raise(group(text), copies);
+      if (
+        power.text.length < text.length * copies
+        && !unit.every((term) => term.nullable)
+      ) {
+        copy(terms, from, start, folded);
+        folded.push(power);
+        from = start + size * copies;
+        continue;
+      }
     }
+    copy(terms, from, from + run + 1, folded);
+    from += run + 1;
   }
   return folded;
 }
@@ -358,15 +365,6 @@ function repeats(term: Term | undefined, later: Term | undefined): boolean {
   return (
     term !== undefined && later !== undefined && same(term.text, later.text)
   );
-}
-
-/**
- * Whether two texts are equal, by length first. Nested sequences compare a text
- * that grows at every level, and reading it each time would be quadratic in the
- * depth.
- */
-function same(left: string, right: string): boolean {
-  return left.length === right.length && left === right;
 }
 
 /**
@@ -392,9 +390,9 @@ function powerOf(term: Term): Power {
 /**
  * An operand that cannot match the empty string, matched exactly `count` times.
  */
-function raise(base: string, count: number): Term {
+function raise(base: Text, count: number): Term {
   return {
-    text: base + quantifier(count, count),
+    text: join([base, textOf(quantifier(count, count))]),
     level: QUANTIFIED,
     nullable: false,
     power: { base, count },
@@ -404,14 +402,14 @@ function raise(base: string, count: number): Term {
 /**
  * A term's text as it stands among others in a sequence.
  */
-function written(term: Term): string {
+function written(term: Term): Text {
   return term.level === ALTERNATION ? group(term.text) : term.text;
 }
 
 /**
  * A term's text as a quantifier can follow it.
  */
-function operand(term: Term): string {
+function operand(term: Term): Text {
   return term.level === ATOM ? term.text : group(term.text);
 }
 
@@ -429,7 +427,11 @@ function either(alternatives: readonly Fragment[]): Fragment {
   for (const alternative of alternatives) {
     if (alternative.set === undefined) {
       return {
-        text: alternatives.map((part) => part.text).join("|"),
+        text: join(
+          alternatives.flatMap((part, index) =>
+            index === 0 ? [part.text] : [BAR, part.text],
+          ),
+        ),
         level: ALTERNATION,
         set: undefined,
         nullable: alternatives.some((part) => part.nullable),
@@ -483,7 +485,7 @@ function quantify(
   if (body.level === EMPTY) return NOTHING;
   const base = operand(body);
   return {
-    text: base + quantifier(min, max),
+    text: join([base, textOf(quantifier(min, max))]),
     level: QUANTIFIED,
     set: undefined,
     nullable: min === 0 || body.nullable,
@@ -503,8 +505,12 @@ function quantifier(min: number, max: number | undefined): string {
   return `{${min},${max}}`;
 }
 
-function group(text: string): string {
-  return `(?:${text})`;
+const OPEN = textOf("(?:");
+const CLOSE = textOf(")");
+const BAR = textOf("|");
+
+function group(text: Text): Text {
+  return join([OPEN, text, CLOSE]);
 }
 
 /**
@@ -528,7 +534,7 @@ function characterClass(ranges: CodePointSet): Fragment {
   const [only] = merged;
   if (merged.length === 1 && only !== undefined && only[0] === only[1]) {
     return {
-      text: escapeOutside(only[0]),
+      text: textOf(escapeOutside(only[0])),
       level: ATOM,
       set: merged,
       nullable: false,
@@ -538,9 +544,9 @@ function characterClass(ranges: CodePointSet): Fragment {
   const missing = complement(merged);
   const positive = `[${members(merged)}]`;
   const negated = `[^${members(missing)}]`;
-  const text = negatedFirst(merged, missing, positive, negated)
-    ? negated
-    : positive;
+  const text = textOf(
+    negatedFirst(merged, missing, positive, negated) ? negated : positive,
+  );
   return { text, level: ATOM, set: merged, nullable: false, node };
 }
 
